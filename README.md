@@ -106,13 +106,13 @@ BESQ_PROFILES_DIR=data/tests/profiles ./build/bin/besq --profile modded_sword \
 
 ## HTTP API 服务（`besq serve`）
 
-前端已迁出独立项目；本仓库保留 HTTP 服务，由同一 `besq` 可执行文件启动，与 CLI 共享同一核心（REST API + SSE 事件流）。
+本仓库**不再实现 Web UI**：图形前端由独立项目 [`../BestEnchSeq-WebUI`](../BestEnchSeq-WebUI)（React SPA）承担，经 REST + SSE 消费本服务。本仓库只保留 HTTP 服务，由同一 `besq` 可执行文件启动，与 CLI 共享同一核心。
 
 ```bash
 # 运行（默认 127.0.0.1 + OS 自动分配端口）
 ./build/bin/besq serve
 
-# 指定端口 / 线程数 / /public 磁盘根
+# 指定端口 / 线程数 / 可选静态文件根（与独立前端无关；默认不挂载）
 ./build/bin/besq serve --port 8765 --workers 4 --res-dir ./public
 # 等价环境变量：BESQ_HTTP_PORT / BESQ_HTTP_WORKERS / BESQ_HTTP_RES_DIR
 ```
@@ -128,7 +128,7 @@ BESQ_PROFILES_DIR=data/tests/profiles ./build/bin/besq --profile modded_sword \
 | Fs | `GET /api/fs/list`（目录选择器） |
 | History | `GET /api/history`（求解历史，`offset`/`limit`/`after_seq` 分页） |
 
-SSE 事件流：`GET /api/tasks/{id}/events`（`progress` / `diag` / `completed` / `failed` 帧，15s 心跳）；静态资源挂载于 `/public`。
+SSE 事件流：`GET /api/tasks/{id}/events`（`progress` / `diag` / `completed` / `failed` 帧，15s 心跳）；静态资源可选挂载于 `/public`（独立前端不依赖该能力，自行托管构建产物）。
 
 ## 算法策略
 
@@ -186,7 +186,7 @@ CLI / HTTP 服务 → BesqContext（会话门面）
 | `BESQ_HTTP_HOST` | HTTP 服务监听地址（默认 `127.0.0.1`） |
 | `BESQ_HTTP_PORT` | HTTP 服务端口（默认 `0` = OS 自动分配） |
 | `BESQ_HTTP_WORKERS` | HTTP 消费线程数（默认 2） |
-| `BESQ_HTTP_RES_DIR` | `/public` 磁盘根（默认不挂载） |
+| `BESQ_HTTP_RES_DIR` | `/public` 磁盘根（默认不挂载；独立前端不使用） |
 
 ## 测试与基准
 

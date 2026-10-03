@@ -9,7 +9,7 @@
 
 C++20 实现的 Minecraft 附魔锻造序列规划器：给定**目标**（`--target`，期望最终附魔）与**起点**（`--source` 源附魔或库存物品），搜索成本最优的附魔书锻造顺序，并输出逐步锻造方案。约束包括铁砧惩罚（prior work penalty）、魔咒冲突、装备适用性（tag）、平台差异（Java/Bedrock）、Too Expensive 上限（39 级）等。
 
-两个构建产物共享同一核心（HTTP 服务由 `besq serve` 提供；前端已迁出独立项目）：
+两个构建产物共享同一核心（HTTP 服务由 `besq serve` 提供；Web UI 不在本仓库，由独立项目 `../BestEnchSeq-WebUI` 承担）：
 
 | 产物 | 门控 | 用途 |
 |---|---|---|
