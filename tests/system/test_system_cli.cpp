@@ -517,6 +517,27 @@ void test_sandbox_worker_missing_fallback(const std::string& bin) {
 
 } // anonymous namespace
 
+// ── Bedrock platform end-to-end ───────────────────────────────────────────
+// Builtin vanilla data is cross-platform (sweeping_edge is the Java-only
+// exception, SRS ENCH-FR-03), so a Bedrock solve must produce a real plan
+// instead of failing with a misleading applicability error.
+void test_solve_bedrock(const std::string& bin) {
+    auto r = run_besq(bin, {"--lang", "en_US", kMaxTime, kMaxTimeVal, "--platform", "bedrock",
+                            "--target", "diamond_sword[sharpness=5]", "--source", "sharpness=2"});
+    expect_eq(r.exit_code, 0, "bedrock: cross-platform solve succeeds");
+    expect_contains(r.out, "Bedrock", "bedrock: output reports the Bedrock platform");
+
+    // A Java-only enchantment on Bedrock must name the platform, not the item.
+    auto r2 = run_besq(bin, {"--lang", "en_US", kMaxTime, kMaxTimeVal, "--platform", "bedrock",
+                             "--target", "diamond_sword[sweeping_edge=3]", "--source", "sharpness=2"});
+    expect(r2.exit_code != 0, "bedrock: Java-only enchantment is rejected");
+    // Errors go to stderr (run_cli keeps the streams separate).
+    expect_contains(r2.err, "Java", "bedrock: rejection diagnostic names the supporting platform");
+    expect(r2.err.find("not supported by this equipment") == std::string::npos,
+           "bedrock: rejection must not blame the equipment");
+    TEST_PASS("system: bedrock platform solve + platform-restricted diagnosis");
+}
+
 TEST_CASE("test_system_cli") {
     const std::string bin = find_besq();
     if (bin.empty()) {
@@ -535,6 +556,7 @@ TEST_CASE("test_system_cli") {
     test_solve_compact(bin);
     test_solve_json(bin);
     test_solve_already_met(bin);
+    test_solve_bedrock(bin);
     test_err_source_without_target(bin);
     test_err_invalid_format(bin);
     test_err_unknown_algo(bin);

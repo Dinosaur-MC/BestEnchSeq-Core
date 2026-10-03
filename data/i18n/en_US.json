@@ -191,6 +191,7 @@
     "main.err.export_failed": "Failed to export profile to: {0}",
     "main.err.target_no_enchants": "Target item must specify at least one enchantment (e.g. --target \"diamond_sword[sharpness=5]\")",
     "main.err.ench_not_applicable": "Enchantment '{0}' cannot be applied to '{1}' (not supported by this equipment)",
+    "main.err.ench_platform_mismatch": "Enchantment '{0}' exists only on {1}, not on the selected platform",
     "main.err.ench_level_exceeds_max": "Enchantment '{0}' level {1} exceeds max level {2}",
     "cli.err.prior_penalty_exceeds_max": "prior_penalty {0} exceeds max {1}",
     "cli.err.prior_penalty_negative": "prior_penalty {0} must not be negative",

@@ -11,6 +11,20 @@
 #include <variant>
 #include <vector>
 
+namespace {
+
+/// i18n key for a platform literal, for diagnostics that must name it.
+const char* platform_label_key(MCE plat) {
+    switch (plat) {
+    case MCE::Java:    return "output.platform.java";
+    case MCE::Bedrock: return "output.platform.bedrock";
+    case MCE::All:     return "output.platform.all";
+    default:           return "output.platform.unknown";
+    }
+}
+
+} // namespace
+
 // ============================================================================
 // is_supported — shared tag-membership applicability predicate
 // ============================================================================
@@ -153,8 +167,18 @@ algorithm::AlgorithmInput CompactAdapter::apply(const orchestration::SolveSnapsh
             auto it = all_infos_map.find(e.id);
             if (it == all_infos_map.end())
                 continue; // unknown id → ignore
-            if (nsid_to_local.find(e.id) == nsid_to_local.end())
+            if (nsid_to_local.find(e.id) == nsid_to_local.end()) {
+                // Two causes need two different messages: the requested edition
+                // lacks this enchantment (switch platform) vs. this equipment
+                // cannot carry it (change the item).  Reporting the former as
+                // the latter sends the user after the wrong thing.
+                const MCE supported = it->second.supported_platform;
+                const MCE requested = request.forge_config.platform;
+                if (supported != MCE::None && supported != MCE::All && supported != requested)
+                    throw std::runtime_error(tr_fmt("main.err.ench_platform_mismatch", e.id.str(),
+                                                    tr(platform_label_key(supported))));
                 throw std::runtime_error(tr_fmt("main.err.ench_not_applicable", e.id.str(), request.target_item.id.str()));
+            }
             if (e.level > it->second.max_level)
                 throw std::runtime_error(tr_fmt("main.err.ench_level_exceeds_max", e.id.str(), e.level, it->second.max_level));
         }

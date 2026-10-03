@@ -34,7 +34,7 @@
     {
       "id": "aqua_affinity",
       "name": "Aqua Affinity",
-      "platform": "java",
+      "platform": "all",
       "max_level": 1,
       "multiplier": 4,
       "min_cost": {
@@ -50,7 +50,7 @@
     {
       "id": "bane_of_arthropods",
       "name": "Bane of Arthropods",
-      "platform": "java",
+      "platform": "all",
       "max_level": 5,
       "multiplier": 2,
       "min_cost": {
@@ -72,7 +72,7 @@
     {
       "id": "binding_curse",
       "name": "Curse of Binding",
-      "platform": "java",
+      "platform": "all",
       "max_level": 1,
       "multiplier": 8,
       "min_cost": {
@@ -88,7 +88,7 @@
     {
       "id": "blast_protection",
       "name": "Blast Protection",
-      "platform": "java",
+      "platform": "all",
       "max_level": 4,
       "multiplier": 4,
       "min_cost": {
@@ -108,7 +108,7 @@
     {
       "id": "breach",
       "name": "Breach",
-      "platform": "java",
+      "platform": "all",
       "max_level": 4,
       "multiplier": 4,
       "min_cost": {
@@ -130,7 +130,7 @@
     {
       "id": "channeling",
       "name": "Channeling",
-      "platform": "java",
+      "platform": "all",
       "max_level": 1,
       "multiplier": 8,
       "min_cost": {
@@ -148,7 +148,7 @@
     {
       "id": "density",
       "name": "Density",
-      "platform": "java",
+      "platform": "all",
       "max_level": 5,
       "multiplier": 2,
       "min_cost": {
@@ -170,7 +170,7 @@
     {
       "id": "depth_strider",
       "name": "Depth Strider",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 4,
       "min_cost": {
@@ -188,7 +188,7 @@
     {
       "id": "efficiency",
       "name": "Efficiency",
-      "platform": "java",
+      "platform": "all",
       "max_level": 5,
       "multiplier": 1,
       "min_cost": {
@@ -204,7 +204,7 @@
     {
       "id": "feather_falling",
       "name": "Feather Falling",
-      "platform": "java",
+      "platform": "all",
       "max_level": 4,
       "multiplier": 2,
       "min_cost": {
@@ -220,7 +220,7 @@
     {
       "id": "fire_aspect",
       "name": "Fire Aspect",
-      "platform": "java",
+      "platform": "all",
       "max_level": 2,
       "multiplier": 4,
       "min_cost": {
@@ -236,7 +236,7 @@
     {
       "id": "fire_protection",
       "name": "Fire Protection",
-      "platform": "java",
+      "platform": "all",
       "max_level": 4,
       "multiplier": 2,
       "min_cost": {
@@ -256,7 +256,7 @@
     {
       "id": "flame",
       "name": "Flame",
-      "platform": "java",
+      "platform": "all",
       "max_level": 1,
       "multiplier": 4,
       "min_cost": {
@@ -272,7 +272,7 @@
     {
       "id": "fortune",
       "name": "Fortune",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 4,
       "min_cost": {
@@ -290,7 +290,7 @@
     {
       "id": "frost_walker",
       "name": "Frost Walker",
-      "platform": "java",
+      "platform": "all",
       "max_level": 2,
       "multiplier": 4,
       "min_cost": {
@@ -308,7 +308,7 @@
     {
       "id": "impaling",
       "name": "Impaling",
-      "platform": "java",
+      "platform": "all",
       "max_level": 5,
       "multiplier": 4,
       "min_cost": {
@@ -330,7 +330,7 @@
     {
       "id": "infinity",
       "name": "Infinity",
-      "platform": "java",
+      "platform": "all",
       "max_level": 1,
       "multiplier": 8,
       "min_cost": {
@@ -348,7 +348,7 @@
     {
       "id": "knockback",
       "name": "Knockback",
-      "platform": "java",
+      "platform": "all",
       "max_level": 2,
       "multiplier": 2,
       "min_cost": {
@@ -364,7 +364,7 @@
     {
       "id": "looting",
       "name": "Looting",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 4,
       "min_cost": {
@@ -380,7 +380,7 @@
     {
       "id": "loyalty",
       "name": "Loyalty",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 2,
       "min_cost": {
@@ -398,7 +398,7 @@
     {
       "id": "luck_of_the_sea",
       "name": "Luck of the Sea",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 4,
       "min_cost": {
@@ -414,7 +414,7 @@
     {
       "id": "lunge",
       "name": "Lunge",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 2,
       "min_cost": {
@@ -430,7 +430,7 @@
     {
       "id": "lure",
       "name": "Lure",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 4,
       "min_cost": {
@@ -446,7 +446,7 @@
     {
       "id": "mending",
       "name": "Mending",
-      "platform": "java",
+      "platform": "all",
       "max_level": 1,
       "multiplier": 4,
       "min_cost": {
@@ -464,7 +464,7 @@
     {
       "id": "multishot",
       "name": "Multishot",
-      "platform": "java",
+      "platform": "all",
       "max_level": 1,
       "multiplier": 4,
       "min_cost": {
@@ -482,7 +482,7 @@
     {
       "id": "piercing",
       "name": "Piercing",
-      "platform": "java",
+      "platform": "all",
       "max_level": 4,
       "multiplier": 1,
       "min_cost": {
@@ -500,7 +500,7 @@
     {
       "id": "power",
       "name": "Power",
-      "platform": "java",
+      "platform": "all",
       "max_level": 5,
       "multiplier": 1,
       "min_cost": {
@@ -516,7 +516,7 @@
     {
       "id": "projectile_protection",
       "name": "Projectile Protection",
-      "platform": "java",
+      "platform": "all",
       "max_level": 4,
       "multiplier": 2,
       "min_cost": {
@@ -536,7 +536,7 @@
     {
       "id": "protection",
       "name": "Protection",
-      "platform": "java",
+      "platform": "all",
       "max_level": 4,
       "multiplier": 1,
       "min_cost": {
@@ -556,7 +556,7 @@
     {
       "id": "punch",
       "name": "Punch",
-      "platform": "java",
+      "platform": "all",
       "max_level": 2,
       "multiplier": 4,
       "min_cost": {
@@ -572,7 +572,7 @@
     {
       "id": "quick_charge",
       "name": "Quick Charge",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 2,
       "min_cost": {
@@ -588,7 +588,7 @@
     {
       "id": "respiration",
       "name": "Respiration",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 4,
       "min_cost": {
@@ -604,7 +604,7 @@
     {
       "id": "riptide",
       "name": "Riptide",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 4,
       "min_cost": {
@@ -623,7 +623,7 @@
     {
       "id": "sharpness",
       "name": "Sharpness",
-      "platform": "java",
+      "platform": "all",
       "max_level": 5,
       "multiplier": 1,
       "min_cost": {
@@ -645,7 +645,7 @@
     {
       "id": "silk_touch",
       "name": "Silk Touch",
-      "platform": "java",
+      "platform": "all",
       "max_level": 1,
       "multiplier": 8,
       "min_cost": {
@@ -663,7 +663,7 @@
     {
       "id": "smite",
       "name": "Smite",
-      "platform": "java",
+      "platform": "all",
       "max_level": 5,
       "multiplier": 2,
       "min_cost": {
@@ -685,7 +685,7 @@
     {
       "id": "soul_speed",
       "name": "Soul Speed",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 8,
       "min_cost": {
@@ -717,7 +717,7 @@
     {
       "id": "swift_sneak",
       "name": "Swift Sneak",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 8,
       "min_cost": {
@@ -733,7 +733,7 @@
     {
       "id": "thorns",
       "name": "Thorns",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 8,
       "min_cost": {
@@ -749,7 +749,7 @@
     {
       "id": "unbreaking",
       "name": "Unbreaking",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 2,
       "min_cost": {
@@ -765,7 +765,7 @@
     {
       "id": "vanishing_curse",
       "name": "Curse of Vanishing",
-      "platform": "java",
+      "platform": "all",
       "max_level": 1,
       "multiplier": 8,
       "min_cost": {
@@ -781,7 +781,7 @@
     {
       "id": "wind_burst",
       "name": "Wind Burst",
-      "platform": "java",
+      "platform": "all",
       "max_level": 3,
       "multiplier": 4,
       "min_cost": {

@@ -727,4 +727,84 @@ TEST_CASE("test_apply_inventory_empty_target_throws") {
     TEST_PASS("test_apply_inventory_empty_target_throws");
 }
 
+// ─── Test 19c: cross-platform data is usable on Bedrock ───
+// The builtin vanilla set is cross-platform data (sweeping_edge is the
+// Java-only exception per SRS ENCH-FR-03).  A Bedrock solve must therefore
+// admit those enchantments instead of filtering the whole registry away and
+// then reporting "this equipment does not support the enchantment".
+TEST_CASE("test_apply_bedrock_admits_cross_platform_enchant") {
+    Profile p("test:bedrock_ok");
+    p.add_equipment({NSID("minecraft:diamond_sword"), "Diamond Sword", NSID("#minecraft:sword"), 1561});
+    p.add_enchantment({NSID("minecraft:sharpness"), "Sharpness", MCE::All, 5, 5, 1, false, {}, {NSID("#minecraft:swords")}});
+
+    TagResolver tr;
+    tr.add_tag("minecraft:swords", {"minecraft:diamond_sword"});
+    p.set_tag_resolver(std::make_shared<TagResolver>(tr));
+
+    SolveRequest req;
+    req.mode = AlgorithmMode::direct;
+    EnchSet target;
+    target.emplace(NSID("minecraft:sharpness"), "Sharpness", 5);
+    req.target_item = Item(NSID("minecraft:diamond_sword"), target, 0, 1561);
+    req.payload = DirectPayload{};
+    req.forge_config = algorithm::ForgeConfig{};
+    req.forge_config.platform = MCE::Bedrock;
+
+    auto snap = orchestration::build_solve_snapshot(req, p);
+    auto input = CompactAdapter::apply(snap, req, snap.tag_resolver());
+
+    bool present = false;
+    for (const auto& gid : input.registry.get_global_ids())
+        if (gid == NSID("minecraft:sharpness"))
+            present = true;
+    expect(present, "cross-platform enchantment must enter a Bedrock solve's registry");
+    TEST_PASS("test_apply_bedrock_admits_cross_platform_enchant");
+}
+
+// ─── Test 19d: platform-restricted request reports the platform ───
+// A Java-only enchantment requested on Bedrock is a platform mismatch, not an
+// equipment-applicability failure: the diagnostic must name the platform so
+// the user can act on it (previously it said "not supported by this
+// equipment", which pointed at the item instead of the platform).
+TEST_CASE("test_apply_platform_mismatch_message") {
+    Profile p("test:plat_err");
+    p.add_equipment({NSID("minecraft:diamond_sword"), "Diamond Sword", NSID("#minecraft:sword"), 1561});
+    p.add_enchantment({NSID("minecraft:sweeping_edge"), "Sweeping Edge", MCE::Java, 3, 3, 4, false, {}, {NSID("#minecraft:swords")}});
+
+    TagResolver tr;
+    tr.add_tag("minecraft:swords", {"minecraft:diamond_sword"});
+    p.set_tag_resolver(std::make_shared<TagResolver>(tr));
+
+    SolveRequest req;
+    req.mode = AlgorithmMode::direct;
+    EnchSet target;
+    target.emplace(NSID("minecraft:sweeping_edge"), "Sweeping Edge", 3);
+    req.target_item = Item(NSID("minecraft:diamond_sword"), target, 0, 1561);
+    req.payload = DirectPayload{};
+    req.forge_config = algorithm::ForgeConfig{};
+    req.forge_config.platform = MCE::Bedrock;
+
+    auto snap = orchestration::build_solve_snapshot(req, p);
+    bool threw = false;
+    std::string msg;
+    try {
+        (void)CompactAdapter::apply(snap, req, snap.tag_resolver());
+    } catch (const std::exception& e) {
+        threw = true;
+        msg = e.what();
+    }
+    expect(threw, "Java-only enchantment on Bedrock must be rejected");
+    // This binary has no active language table (tr() returns the raw key), so
+    // accept either the key or the resolved wording; the exact resolved text is
+    // covered by the system e2e (test_system_cli, --lang en_US).
+    const bool platform_msg = msg.find("main.err.ench_platform_mismatch") != std::string::npos ||
+                              msg.find("Java") != std::string::npos;
+    expect(platform_msg, "diagnostic is the platform-mismatch message");
+    // The equipment-applicability message always embeds the target item id; the
+    // platform message must not, or it sends the user after the wrong thing.
+    expect(msg.find(NSID("minecraft:diamond_sword").str()) == std::string::npos,
+           "platform mismatch must not blame the target item");
+    TEST_PASS("test_apply_platform_mismatch_message");
+}
+
 } // anonymous namespace

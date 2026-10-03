@@ -23,6 +23,23 @@ OUT_VANILLA = Path("data") / "builtin" / "vanilla.json"
 OUT_ITEM_PROPS = Path("data") / "builtin" / "item_properties.json"
 
 
+# ── platform availability ─────────────────────────────────────────────────
+# Official enchantment definitions carry no platform field — they are
+# cross-platform data.  Hardcoding "java" for every entry made the C++ platform
+# gate (CompactAdapter) drop the entire registry on a Bedrock solve, so each
+# requested enchantment was then reported as "not supported by this
+# equipment".  Emit the real availability instead: "all" (both editions)
+# unless the enchantment is edition-exclusive.  Sweeping Edge is the only
+# Java-exclusive vanilla enchantment (SRS ENCH-FR-03); refill this set once a
+# Bedrock data source lands and per-edition availability is verified.
+JAVA_ONLY_ENCHANTS: frozenset[str] = frozenset({"sweeping_edge"})
+
+
+def platform_of(eid: str) -> str:
+    """Platform availability literal for one enchantment id."""
+    return "java" if eid in JAVA_ONLY_ENCHANTS else "all"
+
+
 # ── small helpers ─────────────────────────────────────────────────────────
 
 def _parse_path(rel: str) -> dict | None:
@@ -190,7 +207,7 @@ def load_enchantments(base: Path, lang: dict[str, str],
         ench.append({
             "id": eid,
             "name": name,
-            "platform": "java",
+            "platform": platform_of(eid),
             "max_level": max_level_val,
             "multiplier": multiplier,
             "min_cost": {

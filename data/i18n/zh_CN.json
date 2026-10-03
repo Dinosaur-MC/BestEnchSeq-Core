@@ -191,6 +191,7 @@
     "main.err.export_failed": "导出 profile 失败: {0}",
     "main.err.target_no_enchants": "目标物品必须指定至少一个附魔（例如 --target \"diamond_sword[sharpness=5]\"）",
     "main.err.ench_not_applicable": "魔咒 '{0}' 无法应用于 '{1}'（该装备不支持此魔咒）",
+    "main.err.ench_platform_mismatch": "魔咒 '{0}' 仅存在于 {1}，当前所选平台不支持",
     "main.err.ench_level_exceeds_max": "魔咒 '{0}' 的等级 {1} 超过最大等级 {2}",
     "cli.err.prior_penalty_exceeds_max": "前次惩罚 {0} 超过最大值 {1}",
     "cli.err.prior_penalty_negative": "前次惩罚 {0} 不能为负数",

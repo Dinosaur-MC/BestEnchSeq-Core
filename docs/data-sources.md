@@ -252,7 +252,7 @@ res/vanilla/
 |------|---------|------|
 | `id` | 文件名 | `{ns}:{filename}`，如 `"minecraft:sharpness"` |
 | `name` | `description.translate` → 查 `en_us.json` | 显示名称（vanilla.json 中的快照，运行时由 i18n 重写） |
-| `platform` | 硬编码 `"java"` | MC 官方为跨平台数据 |
+| `platform` | `platform_of(id)` | MC 官方为跨平台数据（无平台字段），故默认输出 `"all"`；仅版本独占魔咒输出其独占平台（当前仅 sweeping_edge → `"java"`，SRS ENCH-FR-03） |
 | `max_level` | `max_level` | 铁砧/附魔台统一最大等级 |
 | `min_cost` | `min_cost` | 附魔台成本公式原始字段（`{base, per_level_above_first}`），脚本透传不计算 |
 | `is_treasure` | `#minecraft:enchantment/treasure` 标签成员 | 宝藏标志（数据携带，非启发式） |
@@ -651,7 +651,7 @@ FormatDetector::parse(path) 或 NativeJsonParser::parse(json)
 |-----------|-------------|------|
 | `id` | `id` (string → NSID) | 唯一标识 |
 | `name` | `display_name` → `name` | 显示名称（仅用于数据快照，运行时由 i18n 重写） |
-| `platform` | `platform` → `supported_platform`（`MCE`） | 平台限制（`"java"`/`"bedrock"`/`"all"`/`"none"`）。键名标准为 `platform`，读取兼容旧键名 `supported_platform`（旧 profile）；`RegistryLoader::from_dto` 按数据字面映射——空 → `MCE::All`，否则 `string_to_mce`。vanilla.json 43 条 `"java"` → 加载后 `MCE::Java`（Java 求解不受影响；Bedrock 数据源后续引入）。**缺失/空 platform 双入口默认不一致**：`from_dto` 空 → `MCE::All`（#10 兼容默认）；`EnchInfo::from_json`（Profile 反序列化）缺失 → 字段默认 `MCE::None`。二者在求解过滤（`CompactAdapter`）中均视为不受限，无求解影响；仅再导出/显示有 "all"/"none" 差异，且仅手写显式空串才触发 |
+| `platform` | `platform` → `supported_platform`（`MCE`） | 平台限制（`"java"`/`"bedrock"`/`"all"`/`"none"`）。键名标准为 `platform`，读取兼容旧键名 `supported_platform`（旧 profile）；`RegistryLoader::from_dto` 按数据字面映射——空 → `MCE::All`，否则 `string_to_mce`。vanilla.json 43 条为 42 条 `"all"` + 1 条 `"java"`（sweeping_edge）→ 加载后 `MCE::All`/`MCE::Java`：Java 与 Bedrock 求解均可用通用魔咒，仅 sweeping_edge 在 Bedrock 下被平台门排除（此前 43 条全 `"java"` 会把 Bedrock 注册表整体过滤为空，报错误导为"装备不支持该魔咒"）。**残余风险**：除 sweeping_edge 外的逐魔咒 Bedrock 可用性尚未经真实 Bedrock 数据源核验，`multiplier` 亦仍为 Java 值（SRS ENCH-FR-03 提到的平台乘数差异未建模）。**缺失/空 platform 双入口默认不一致**：`from_dto` 空 → `MCE::All`（#10 兼容默认）；`EnchInfo::from_json`（Profile 反序列化）缺失 → 字段默认 `MCE::None`。二者在求解过滤（`CompactAdapter`）中均视为不受限，无求解影响；仅再导出/显示有 "all"/"none" 差异，且仅手写显式空串才触发 |
 | `max_level` | `max_level` | 最大等级 |
 | `min_cost` | `min_cost_base`/`min_cost_per_level` | 附魔台成本公式原始字段；`LimitedLevelCalculator` 加载期据此推导 `limited_level` |
 | `is_treasure` | `is_treasure` | 宝藏标志（数据值，非启发式） |
