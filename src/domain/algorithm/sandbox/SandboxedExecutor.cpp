@@ -249,23 +249,51 @@ void SandboxedExecutor::begin_run() {
         _output = AlgorithmOutput{};
     }
     _progress.store(0.0, std::memory_order_release);
-    _serialize_intent = std::make_shared<SerializeIntent>();
+    {
+        std::lock_guard lk(_intent_mtx);
+        _serialize_intent = std::make_shared<SerializeIntent>();
+        _pause_intent.reset();
+    }
     _state.store(AlgorithmState::Running, std::memory_order_release);
     _reader = std::thread([this] { reader_loop(); });
 }
 
 void SandboxedExecutor::pause() {
     // Mirror in-process synchronous pause: a pause before start() is a no-op.
-    if (_state.load(std::memory_order_acquire) != AlgorithmState::Running)
-        return;
+    // A direct CAS (not a load + store) guarantees the run is still Running
+    // when the pause intent is published: a run that completes between the
+    // check and the store must NOT be overwritten with Pausing, and the reader
+    // (which aborts a pending pause on MsgResult/EOF) must always be able to
+    // see the intent.  Otherwise the caller can wait forever for an ack that
+    // no reader is left to deliver.
     auto intent = std::make_shared<PauseIntent>();
-    _pause_intent = intent;
     {
         std::lock_guard lk(intent->mtx);
         intent->pending = true;
     }
-    send(ipc::MsgType::MsgPause, {});
-    _state.store(AlgorithmState::Pausing, std::memory_order_release);
+    {
+        std::lock_guard lk(_intent_mtx);
+        _pause_intent = intent;
+    }
+    AlgorithmState expected = AlgorithmState::Running;
+    if (!_state.compare_exchange_strong(expected, AlgorithmState::Pausing, std::memory_order_acq_rel,
+                                        std::memory_order_acquire)) {
+        std::lock_guard lk(intent->mtx);
+        intent->pending = false;
+        return;
+    }
+    try {
+        send(ipc::MsgType::MsgPause, {});
+    } catch (...) {
+        {
+            std::lock_guard lk(intent->mtx);
+            intent->failed = true;
+            intent->pending = false;
+            intent->cv.notify_all();
+        }
+        set_terminal(AlgorithmState::Failed);
+        return;
+    }
     // The reader thread (single pipe owner) performs the confirmation exchange:
     // it waits for the worker's MsgPauseAck — sent only after exec.pause()
     // returned, i.e. the algorithm is TRULY quiesced — then this call flips the
@@ -318,7 +346,11 @@ std::vector<uint8_t> SandboxedExecutor::serialize_state() const {
     // as AlgorithmExecutor::serialize_state().
     if (_state.load(std::memory_order_acquire) != AlgorithmState::Paused)
         return {};
-    auto intent = _serialize_intent;
+    std::shared_ptr<SerializeIntent> intent;
+    {
+        std::lock_guard lk(_intent_mtx);
+        intent = _serialize_intent;
+    }
     if (!intent)
         return {};
     {
@@ -389,7 +421,11 @@ void SandboxedExecutor::reader_loop() noexcept {
             // Pause confirmation handshake: the worker acks (MsgPauseAck) only
             // after exec.pause() returned — i.e. the algorithm is TRULY
             // quiesced — so the mirror can flip Pausing→Paused honestly.
-            auto p_intent = _pause_intent;
+            std::shared_ptr<PauseIntent> p_intent;
+            {
+                std::lock_guard lk(_intent_mtx);
+                p_intent = _pause_intent;
+            }
             bool do_pause = false;
             if (p_intent) {
                 std::lock_guard lk(p_intent->mtx);
@@ -451,7 +487,11 @@ void SandboxedExecutor::reader_loop() noexcept {
 
             // Serialize handshake: the reader owns the pipe, so it performs
             // the MsgSerializeState exchange and delivers the opaque blob.
-            auto intent = _serialize_intent;
+            std::shared_ptr<SerializeIntent> intent;
+            {
+                std::lock_guard lk(_intent_mtx);
+                intent = _serialize_intent;
+            }
             bool do_serialize = false;
             if (intent) {
                 std::lock_guard lk(intent->mtx);
@@ -541,10 +581,47 @@ void SandboxedExecutor::reader_loop() noexcept {
             // The authoritative solutions arrive in the final MsgResult; the
             // streamed copy is only for live UIs, which we don't drive here.
             break;
-        case ipc::MsgType::MsgCheckpoint:
-            // Worker sends this only in reply to MsgSerializeState (handled
-            // above); outside a handshake it's a stray — ignore.
+        case ipc::MsgType::MsgPauseAck: {
+            // The ack can arrive before the reader processes its wake event:
+            // the poll above prioritizes pipe data, so a fast worker ack is
+            // read here instead of in the pause handshake.  Complete the
+            // pending intent here too, otherwise the handshake would later
+            // block forever waiting for an ack that was already consumed.
+            std::shared_ptr<PauseIntent> p_intent;
+            {
+                std::lock_guard lk(_intent_mtx);
+                p_intent = _pause_intent;
+            }
+            if (p_intent) {
+                std::lock_guard lk(p_intent->mtx);
+                if (p_intent->pending) {
+                    p_intent->failed = false;
+                    p_intent->pending = false;
+                    p_intent->cv.notify_all();
+                }
+            }
             break;
+        }
+        case ipc::MsgType::MsgCheckpoint: {
+            // Same race as MsgPauseAck: the serialize reply can beat the wake
+            // event into the normal reader path.  Deliver it to the pending
+            // serialize caller instead of dropping it as a stray.
+            std::shared_ptr<SerializeIntent> intent;
+            {
+                std::lock_guard lk(_intent_mtx);
+                intent = _serialize_intent;
+            }
+            if (intent) {
+                std::lock_guard lk(intent->mtx);
+                if (intent->pending) {
+                    intent->result = std::move(payload);
+                    intent->error = false;
+                    intent->pending = false;
+                    intent->cv.notify_all();
+                }
+            }
+            break;
+        }
         case ipc::MsgType::MsgResult: {
             AlgorithmOutput out;
             if (ipc::decode_algorithm_output(payload, out)) {
@@ -570,7 +647,11 @@ void SandboxedExecutor::reader_loop() noexcept {
 }
 
 void SandboxedExecutor::abort_pending_serialize() noexcept {
-    auto intent = _serialize_intent;
+    std::shared_ptr<SerializeIntent> intent;
+    {
+        std::lock_guard lk(_intent_mtx);
+        intent = _serialize_intent;
+    }
     if (!intent)
         return;
     std::lock_guard lk(intent->mtx);
@@ -582,7 +663,11 @@ void SandboxedExecutor::abort_pending_serialize() noexcept {
 }
 
 void SandboxedExecutor::abort_pending_pause() noexcept {
-    auto intent = _pause_intent;
+    std::shared_ptr<PauseIntent> intent;
+    {
+        std::lock_guard lk(_intent_mtx);
+        intent = _pause_intent;
+    }
     if (!intent)
         return;
     std::lock_guard lk(intent->mtx);

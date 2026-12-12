@@ -150,6 +150,9 @@ private:
     std::atomic<bool> _shutdown{false};
 
     // Reader thread + handshakes (created fresh each run).
+    /// Guards the handshake intent shared_ptrs against the reader thread
+    /// publishing/clearing them while a control call replaces them.
+    mutable std::mutex _intent_mtx;
     std::shared_ptr<SerializeIntent> _serialize_intent;
     std::shared_ptr<PauseIntent> _pause_intent;
     intptr_t _wake = -1; // eventfd (Linux) / event HANDLE (Windows)
