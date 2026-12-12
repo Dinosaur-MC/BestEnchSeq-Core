@@ -121,6 +121,7 @@ checkpoint::Section DPMergeStateSerializer::_write_scalars(const DPMergeAlgorith
 void DPMergeStateSerializer::_read_cache(ByteStreamReader& r, DPMergeAlgorithm& dp) const {
     dp._cache.clear();
     dp._owners.clear();
+    dp._overflow.clear();
 
     // Restore the base items first (the cache masks index into these).
     uint32_t base_n = r.u32();

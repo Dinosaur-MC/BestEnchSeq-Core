@@ -89,6 +89,14 @@ private:
         bool empty() const { return entries.empty(); }
     };
 
+    /// Overflow arena for the map fallback.  The mask is retained so inventory
+    /// selection can scan every solved subset in ascending mask order rather
+    /// than in parallel-completion order.
+    struct OverflowEntry {
+        uint64_t mask{0};
+        std::unique_ptr<Frontier> frontier;
+    };
+
     // Memoisation cache: subset identified by a bitmask over the canonicalised
     // `_base_items`.  n ≤ 20 → flat lock-free array indexed by mask (all real
     // work for dp_merge is n ≤ 20 — larger inputs bail to an empty frontier);
@@ -101,11 +109,11 @@ private:
     bool _using_flat{false};
     std::unique_ptr<std::atomic<Frontier*>[]> _flat_cache;
     size_t _flat_capacity{0};
-    // Owns every published frontier for the whole pass, so cache-returned
-    // references are stable.  Also used as the pass-lifetime overflow arena
-    // for the map fallback.
+    // Owns every published flat-cache frontier for the whole pass, so
+    // cache-returned references are stable.  The map fallback uses _overflow.
     std::vector<std::unique_ptr<Frontier>> _owners;
     std::mutex _owners_mutex;
+    std::vector<OverflowEntry> _overflow;
 
     ForgeEngine _forge_engine;
     const EnchReg* _ench_reg{nullptr};

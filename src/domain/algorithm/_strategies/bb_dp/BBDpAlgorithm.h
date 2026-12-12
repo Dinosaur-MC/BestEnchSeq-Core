@@ -94,6 +94,14 @@ private:
         bool empty() const { return entries.empty(); }
     };
 
+    /// Overflow arena for the map fallback.  The mask is retained so inventory
+    /// selection can scan every solved subset in ascending mask order rather
+    /// than in parallel-completion order.
+    struct OverflowEntry {
+        uint64_t mask{0};
+        std::unique_ptr<Frontier> frontier;
+    };
+
     ForgeEngine _forge_engine;
     const EnchReg *_ench_reg{nullptr};
     Item _target;  // full solve target (type + enchantments)
@@ -123,7 +131,7 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<Frontier>> _cache;  // fallback (n > 20)
     /// Stable-address arena for frontiers when _cache hits MAX_CACHE_ENTRIES.
     /// Entries are never freed during a solve (lifetime = the pass).
-    std::vector<std::unique_ptr<Frontier>> _overflow;
+    std::vector<OverflowEntry> _overflow;
     mutable std::shared_mutex _cache_mutex;
 
     // Steps of the deterministic hamming-style construction (filled by

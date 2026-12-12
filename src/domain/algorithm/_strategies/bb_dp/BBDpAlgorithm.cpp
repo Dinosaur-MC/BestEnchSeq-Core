@@ -285,8 +285,8 @@ const BBDpAlgorithm::Frontier& BBDpAlgorithm::cache_put(uint64_t mask, std::uniq
         auto [slot, inserted] = _cache.emplace(mask, std::move(f));
         return *slot->second;
     }
-    _overflow.push_back(std::move(f));
-    return *_overflow.back();
+    _overflow.push_back(OverflowEntry{mask, std::move(f)});
+    return *_overflow.back().frontier;
 }
 
 // ─── solve: bottom-up layered partition DP with B&B + cap + Pareto ───────
@@ -691,15 +691,22 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
                 if (const Frontier* fp = _flat_cache[i].load(std::memory_order_relaxed))
                     consider(*fp);
         } else {
-            std::vector<uint64_t> keys;
-            keys.reserve(_cache.size());
+            // Map path: merge cached and overflow frontiers and visit them in
+            // ascending mask order.  Overflow insertion order depends on which
+            // parallel worker finishes first, so scanning it in place would
+            // make equal-cost tie-breaks run-to-run nondeterministic.
+            std::vector<std::pair<uint64_t, const Frontier*>> solved;
+            solved.reserve(_cache.size() + _overflow.size());
             for (const auto& kv : _cache)
-                keys.push_back(kv.first);
-            std::sort(keys.begin(), keys.end());
-            for (uint64_t k : keys)
-                consider(*_cache.at(k));
-            for (const auto& f : _overflow)
+                solved.emplace_back(kv.first, kv.second.get());
+            for (const auto& e : _overflow)
+                solved.emplace_back(e.mask, e.frontier.get());
+            std::sort(solved.begin(), solved.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& [mask, f] : solved) {
+                (void)mask;
                 consider(*f);
+            }
         }
         return best;
     };

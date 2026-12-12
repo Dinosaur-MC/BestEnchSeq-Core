@@ -117,6 +117,29 @@ void test_unsupported_mode() {
     TEST_PASS("solve pipeline: unsupported mode");
 }
 
+/// End-to-end mode gate: register the direct-only stub with the real loader
+/// and drive SolvePipeline::run (not AlgorithmExecutor directly), so the
+/// loader + snapshot + pipeline.err.unsupported_mode path stays covered.
+void test_unsupported_mode_pipeline() {
+    auto profile = make_builtin_profile();
+    algorithm::AlgorithmLoader loader;
+    loader.register_algorithm("direct_only_stub",
+                              [] { return std::make_unique<DirectOnlyStub>(); });
+
+    auto req = direct_request(profile, "diamond_sword[sharpness=3]", "direct_only_stub");
+    req.mode = AlgorithmMode::inventory;
+    req.payload = InventoryPayload{};
+
+    bool threw = false;
+    try {
+        run_solve(profile, req, loader);
+    } catch (const std::runtime_error& e) {
+        threw = std::string(e.what()).find("does not support") != std::string::npos;
+    }
+    expect(threw, "SolvePipeline rejects a direct-only strategy in inventory mode");
+    TEST_PASS("solve pipeline: unsupported mode through SolvePipeline::run");
+}
+
 void test_conflicting_target_not_solvable() {
     auto profile = make_builtin_profile();
     algorithm::AlgorithmLoader loader;
@@ -328,6 +351,7 @@ TEST_CASE_TIMEOUT("test_solve_pipeline", 180) {
 
     test_unknown_algo();
     test_unsupported_mode();
+    test_unsupported_mode_pipeline();
     test_conflicting_target_not_solvable();
     test_resume_from_checkpoint();
     test_save_solve_state_roundtrip();

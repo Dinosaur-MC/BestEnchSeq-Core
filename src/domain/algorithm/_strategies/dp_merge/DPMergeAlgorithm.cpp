@@ -79,6 +79,7 @@ void DPMergeAlgorithm::canonicalize(std::vector<Item>& items) noexcept {
 void DPMergeAlgorithm::_prepare_cache(size_t n) {
     _using_flat = (n <= FLAT_CACHE_MAX_BITS);
     _owners.clear();
+    _overflow.clear();
     if (_using_flat) {
         const size_t slots = size_t{1} << n;  // n ≤ 20 → ≤ 1M slots
         if (!_flat_cache || _flat_capacity != slots) {
@@ -133,8 +134,8 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::cache_put(uint64_t mask, std
         return *slot->second;
     }
     // Past the cap: hold the frontier in the pass-lifetime overflow arena.
-    _owners.push_back(std::move(f));
-    return *_owners.back();
+    _overflow.push_back(OverflowEntry{mask, std::move(f)});
+    return *_overflow.back().frontier;
 }
 
 // ─── solve (recursive DP with memoization) ─────────────────────────────────
@@ -447,8 +448,8 @@ void DPMergeAlgorithm::execute(const AlgorithmInput &input, ExecutionContext& ct
         _diag.normalized_explored_states = static_cast<int64_t>(solved);
     } else {
         // Map path: count map entries + the pass-lifetime overflow arena
-        // (cache_put past MAX_CACHE_ENTRIES lands in `_owners`).
-        const size_t solved = _cache.size() + _owners.size();
+        // (cache_put past MAX_CACHE_ENTRIES lands in `_overflow`).
+        const size_t solved = _cache.size() + _overflow.size();
         _diag.dp_subproblems_solved = solved;
         _diag.dp_cache_slots        = solved;
         _diag.normalized_explored_states = static_cast<int64_t>(solved);
@@ -494,15 +495,22 @@ void DPMergeAlgorithm::execute(const AlgorithmInput &input, ExecutionContext& ct
                 if (const Frontier* fp = _flat_cache[i].load(std::memory_order_relaxed))
                     consider(*fp);
         } else {
-            std::vector<uint64_t> keys;
-            keys.reserve(_cache.size());
+            // Map path: merge cached and overflow frontiers and visit them in
+            // ascending mask order.  Overflow insertion order depends on which
+            // parallel worker finishes first, so scanning it in place would
+            // make equal-cost tie-breaks run-to-run nondeterministic.
+            std::vector<std::pair<uint64_t, const Frontier*>> solved;
+            solved.reserve(_cache.size() + _overflow.size());
             for (const auto& kv : _cache)
-                keys.push_back(kv.first);
-            std::sort(keys.begin(), keys.end());
-            for (uint64_t k : keys)
-                consider(*_cache.at(k));
-            for (const auto& f : _owners)  // map overflow arena
+                solved.emplace_back(kv.first, kv.second.get());
+            for (const auto& e : _overflow)
+                solved.emplace_back(e.mask, e.frontier.get());
+            std::sort(solved.begin(), solved.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& [mask, f] : solved) {
+                (void)mask;
                 consider(*f);
+            }
         }
     } else {
         consider(frontier);
