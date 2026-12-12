@@ -81,6 +81,7 @@ checkpoint::Section DPMergeStateSerializer::_write_cache(const DPMergeAlgorithm&
         for (const auto& entry : e.f->entries) {
             payload.i64(entry.cost);
             payload.u8(entry.ppn);
+            payload.i32(entry.max_step);
             payload << entry.item;
 
             // Write steps (materialise the StepTree into the checkpoint)
@@ -161,6 +162,7 @@ void DPMergeStateSerializer::_read_cache(ByteStreamReader& r, DPMergeAlgorithm& 
             DPMergeAlgorithm::ParetoEntry entry;
             entry.cost = r.i64();
             entry.ppn  = r.u8();
+            entry.max_step = r.i32();
             r >> entry.item;
             if (!r.ok()) return;
 

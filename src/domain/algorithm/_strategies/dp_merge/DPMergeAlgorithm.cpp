@@ -25,23 +25,21 @@ using namespace algorithm;
 void DPMergeAlgorithm::Frontier::insert(ParetoEntry entry) {
     const Item& item = entry.item;
 
-    // Cross-ppn Pareto domination over the same (type, enchset):
-    //   - an existing entry with ≤ ppn and ≤ cost dominates `entry` → drop it;
-    //   - `entry` with ≤ ppn and ≤ cost dominates an existing entry → remove it.
-    // Future merge cost depends only on (type, enchset, ppn), so the dominated
-    // entry can never lead to a strictly better result.  (Ported from bb_dp —
-    // the previous insert only replaced an exact (ppn, type, enchset) match,
-    // keeping dominated entries and bloating the frontier.)
+    // Three-way Pareto domination over the same (type, enchset): ppn, the max
+    // single-step cost, and total cost.  The max-step dimension is needed by
+    // the cap dimension: a cheaper plan that exceeds the cap must not prune a
+    // more expensive plan that is fully within it.  The extra dimension is
+    // harmless for the other three combinations (it only retains candidates).
     for (auto it = entries.begin(); it != entries.end();) {
         // Same resulting item (type, durability, enchantments): future forge
         // cost then depends only on ppn.  Durability matters in inventory mode
         // (equipment + equipment repairs); in direct mode it is constant.
         if (it->item.type == item.type && it->item.dur == item.dur && it->item.enchs == item.enchs) {
-            if (it->ppn <= entry.ppn && it->cost <= entry.cost) {
+            if (it->ppn <= entry.ppn && it->max_step <= entry.max_step && it->cost <= entry.cost) {
                 ++dropped;  // candidate eliminated by Pareto domination
                 return;     // entry is dominated
             }
-            if (entry.ppn <= it->ppn && entry.cost <= it->cost) {
+            if (entry.ppn <= it->ppn && entry.max_step <= it->max_step && entry.cost <= it->cost) {
                 ++dropped;  // existing entry pruned (replaced by a dominant one)
                 it = entries.erase(it);  // entry dominates existing
                 continue;
@@ -158,7 +156,7 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::solve(uint64_t mask, bool pa
     if (n == 1) {
         auto f = std::make_unique<Frontier>();
         const Item& it = _base_items[static_cast<size_t>(std::countr_zero(mask))];
-        f->entries.push_back(ParetoEntry{0, it.ppn, it, StepTree{}});
+        f->entries.push_back(ParetoEntry{0, it.ppn, 0, it, StepTree{}});
         return cache_put(mask, std::move(f));
     }
 
@@ -180,12 +178,12 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::solve(uint64_t mask, bool pa
         if (_forge_engine.is_forgeable(a, b)) {
             auto [result, cost] = _forge_engine.forge(a, b, *_ench_reg);
             auto tree = make_leaf(a, b, result, cost);
-            f->insert(ParetoEntry{cost, result.ppn, std::move(result), std::move(tree)});
+            f->insert(ParetoEntry{cost, result.ppn, cost, std::move(result), std::move(tree)});
         }
         if (_forge_engine.is_forgeable(b, a)) {
             auto [result, cost] = _forge_engine.forge(b, a, *_ench_reg);
             auto tree = make_leaf(b, a, result, cost);
-            f->insert(ParetoEntry{cost, result.ppn, std::move(result), std::move(tree)});
+            f->insert(ParetoEntry{cost, result.ppn, cost, std::move(result), std::move(tree)});
         }
         return cache_put(mask, std::move(f));
     }
@@ -223,6 +221,7 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::solve(uint64_t mask, bool pa
             auto tree = make_tree(a.step_tree.root_ptr(), b.step_tree.root_ptr(),
                                   a.item, b.item, new_item, cost);
             local.insert(ParetoEntry{total, new_item.ppn,
+                                     std::max({a.max_step, b.max_step, cost}),
                                      std::move(new_item), std::move(tree)});
         }
         if (_forge_engine.is_forgeable(b.item, a.item)) {
@@ -235,6 +234,7 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::solve(uint64_t mask, bool pa
             auto tree = make_tree(b.step_tree.root_ptr(), a.step_tree.root_ptr(),
                                   b.item, a.item, new_item, cost);
             local.insert(ParetoEntry{total, new_item.ppn,
+                                     std::max({a.max_step, b.max_step, cost}),
                                      std::move(new_item), std::move(tree)});
         }
     };
@@ -372,6 +372,10 @@ void DPMergeAlgorithm::execute(const AlgorithmInput &input, ExecutionContext& ct
         return;
     }
 
+    const bool min_penalty_first = input.config.search.min_penalty_first;
+    const bool cap_first         = input.config.search.cap_first;
+    const int32_t cap            = input.config.search.max_step_cost;
+
     // Weight-class fast path: exact for the usual direct-mode shape (bare or
     // sourced equipment + disjoint compatible books), polynomial in the number
     // of distinct book weights.  Same optimum cost as the partition DP below;
@@ -380,8 +384,9 @@ void DPMergeAlgorithm::execute(const AlgorithmInput &input, ExecutionContext& ct
     // fall through to the general search.
     if (WeightClassDp::enabled(input.config.search, name())) {
         WeightClassDp::Options opt;
-        opt.objective     = WeightClassDp::Objective::MinCost;
-        opt.max_step_cost = input.config.search.max_step_cost;
+        opt.min_penalty_first = min_penalty_first;
+        opt.cap_first         = cap_first;
+        opt.max_step_cost     = cap_first ? cap : 0;
         auto fast = WeightClassDp::solve(items, input.target, input.registry, _forge_engine, opt, ctx);
         if (fast.status == WeightClassDp::Status::Cancelled) {
             _diag.status = "Cancelled";
@@ -463,10 +468,25 @@ void DPMergeAlgorithm::execute(const AlgorithmInput &input, ExecutionContext& ct
     // tie-break).  Single items (empty history) are not plans.
     const ParetoEntry* best = nullptr;
     auto consider = [&](const Frontier& f) {
-        for (const auto& entry : f.entries)
-            if (!entry.step_tree.empty() && meets_target(entry.item, _target))
-                if (!best || entry.cost < best->cost)
+        for (const auto& entry : f.entries) {
+            if (entry.step_tree.empty() || !meets_target(entry.item, _target))
+                continue;
+            if (!best) {
+                best = &entry;
+                continue;
+            }
+            const bool entry_cap_ok = !cap_first || cap <= 0 || entry.max_step <= cap;
+            const bool best_cap_ok  = !cap_first || cap <= 0 || best->max_step <= cap;
+            if (entry_cap_ok != best_cap_ok) {
+                if (entry_cap_ok)
                     best = &entry;
+            } else if (min_penalty_first && entry.item.ppn != best->item.ppn) {
+                if (entry.item.ppn < best->item.ppn)
+                    best = &entry;
+            } else if (entry.cost < best->cost) {
+                best = &entry;
+            }
+        }
     };
     if (input.is_inventory()) {
         if (_using_flat && _flat_cache) {

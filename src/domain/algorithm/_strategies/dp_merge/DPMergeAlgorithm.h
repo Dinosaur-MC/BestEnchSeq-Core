@@ -69,12 +69,13 @@ private:
     struct ParetoEntry {
         int64_t cost{0};         // total cumulative cost (levels), int64_t to prevent overflow
         uint8_t ppn{0};           // prior work penalty
+        int32_t max_step{0};      // max single-step cost in this history
         Item item;                // the resulting item
         StepTree step_tree;       // merge history (shared DAG)
 
         ParetoEntry() = default;
-        ParetoEntry(int64_t c, uint8_t p, Item i, StepTree t)
-            : cost(c), ppn(p), item(std::move(i)), step_tree(std::move(t)) {}
+        ParetoEntry(int64_t c, uint8_t p, int32_t ms, Item i, StepTree t)
+            : cost(c), ppn(p), max_step(ms), item(std::move(i)), step_tree(std::move(t)) {}
     };
 
     struct Frontier {

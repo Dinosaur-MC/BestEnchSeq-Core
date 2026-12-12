@@ -396,7 +396,7 @@ WeightClassDp::Result WeightClassDp::solve(const ItemCollection& items,
     };
     bool mismatch = false;
     // Returns false when cancelled.
-    auto attempt = [&](int32_t pass_cap, Plan& out) -> bool {
+    auto attempt = [&](int32_t pass_cap, bool lowest_height, Plan& out) -> bool {
         Pass p = run_pass(c, items[0].ppn, pass_cap, pen, ctx);
         r.cap_pruned += p.cap_pruned;
         r.subproblems = p.subproblems;
@@ -407,8 +407,9 @@ WeightClassDp::Result WeightClassDp::solve(const ItemCollection& items,
         const Span& g = p.G[c.N - 1];
         if (g.n == 0)
             return true;
-        // Frontier costs strictly decrease with height → the cheapest is last.
-        const uint8_t idx = static_cast<uint8_t>(g.n - 1);
+        // Frontier costs strictly decrease with height → the cheapest is last;
+        // the lowest penalty count (height) is first.
+        const uint8_t idx = lowest_height ? 0 : static_cast<uint8_t>(g.n - 1);
         const int64_t dp_cost = p.pool[g.off + idx].cost;
         Replay rp{c, p, items, reg, engine, std::vector<size_t>(c.d, 0), {}, 0, 0};
         const Item fin = rp.emit_g(c.N - 1, idx);
@@ -424,42 +425,32 @@ WeightClassDp::Result WeightClassDp::solve(const ItemCollection& items,
     };
 
     Plan best;
-    if (opt.objective == Objective::CapFirst) {
-        if (cap > 0) {
-            if (!attempt(cap, best)) {
-                r.status = Status::Cancelled;
-                return r;
-            }
-            if (mismatch)
-                return r;
-        }
-        if (!best.found) {
-            if (!attempt(0, best)) {
-                r.status = Status::Cancelled;
-                return r;
-            }
-            if (mismatch)
-                return r;
-            r.relaxed = (cap > 0);
-        }
-    } else {
-        if (!attempt(0, best)) {
+    // The four combinations are just two independent switches:
+    //   cap_first       -> try the ≤cap pass first, then relax if none;
+    //   min_penalty_first -> pick the lowest height (ppn) in each pass.
+    if (opt.cap_first && cap > 0) {
+        if (!attempt(cap, opt.min_penalty_first, best)) {
             r.status = Status::Cancelled;
             return r;
         }
         if (mismatch)
             return r;
-        if (best.found && cap > 0 && best.max_step > cap) {
-            Plan capped;
-            if (!attempt(cap, capped)) {
+        if (!best.found) {
+            if (!attempt(0, opt.min_penalty_first, best)) {
                 r.status = Status::Cancelled;
                 return r;
             }
             if (mismatch)
                 return r;
-            if (capped.found && capped.cost == best.cost)
-                best = std::move(capped);
+            r.relaxed = true;
         }
+    } else {
+        if (!attempt(0, opt.min_penalty_first, best)) {
+            r.status = Status::Cancelled;
+            return r;
+        }
+        if (mismatch)
+            return r;
     }
     if (!best.found)
         return r; // let the general search decide

@@ -241,7 +241,7 @@ class IForgeEngine {
 ```
 main.cpp → apply_lang(在 parse 之前，保证错误消息语言正确) → CLIApp::run
   → parse（v2 CLIParser）→ 插件加载（BESQ_ALGO_DIR）→ load_profiles + activate
-  → build_solve_request（inventory 两阶段解析 / direct 默认 dp_merge）
+  → build_solve_request（inventory 两阶段解析 / 默认 bb_dp；minPenaltyFirst / capFirst 与 max_step_cost）
   → BesqContext::solve → SolvePipeline::run
       stage_apply:    CompactAdapter::apply(Profile + TagResolver → AlgorithmInput)
       stage_execute:  loader.create_executor(name) → simulate 闸门 → start → wait

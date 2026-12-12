@@ -155,7 +155,7 @@ private:
     static SolveHistoryEvent ev_for(const EventMeta& meta, const std::string& task_id,
                                     SolveEventType type);
     /// EventMeta from a DTO — mirrors build_request's default algorithm
-    /// resolution (direct→dp_merge, inventory→hamming).  Pure string building,
+    /// resolution (default bb_dp; minPenaltyFirst / capFirst / max_step_cost from options).
     /// never throws, safe at any record point (including pre-snapshot cancel).
     static EventMeta meta_from_dto(const WebTaskDto& dto);
 

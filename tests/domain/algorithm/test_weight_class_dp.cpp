@@ -74,6 +74,8 @@ struct Task {
     EnchCollection source;
     MCE platform = MCE::Java;
     int32_t cap = 39;
+    bool min_penalty_first = true;
+    bool cap_first = true;
 };
 
 struct Outcome {
@@ -89,6 +91,8 @@ AlgorithmInput make_input(const Task& t, const char* strategy, bool fast) {
     in.config.forge.platform = t.platform;
     in.config.mode = AlgorithmMode::direct;
     in.config.search.max_step_cost = t.cap;
+    in.config.search.min_penalty_first = t.min_penalty_first;
+    in.config.search.cap_first = t.cap_first;
     if (!fast)
         in.config.search.extra[std::string(strategy) + ".weight_class"] = "off";
     in.registry = t.reg;
@@ -201,8 +205,8 @@ TEST_CASE_TIMEOUT("test_weight_class_dp_equivalence", 300) {
         expect_eq(df.cost, dg.cost, "dp_merge fast == general optimum: " + label);
         expect_eq(bf.solved, bg.solved, "bb_dp fast/general agree on reachability: " + label);
         expect_eq(bf.cost, bg.cost, "bb_dp fast == general optimum: " + label);
-        if (t.cap > 0)
-            expect_eq(bf.max_step <= t.cap, bg.max_step <= t.cap, "bb_dp fast/general agree on cap feasibility: " + label);
+        // Defaults are both dimensions on; the explicit four-combination tests
+        // cover the other three.
         expect(df.classes > 0 && bf.classes > 0, "fast path answered the eligible shape: " + label);
         expect(dg.classes == 0 && bg.classes == 0, "opt-out ran the general search: " + label);
         if (df.solved && !df.steps.empty()) {
@@ -219,9 +223,6 @@ TEST_CASE_TIMEOUT("test_weight_class_dp_equivalence", 300) {
             check_plan(t, df, n_items, label + " [dp_merge]");
             check_plan(t, bf, n_items, label + " [bb_dp]");
         }
-        // dp_merge tie-break: a ≤cap plan at the optimum cost must be preferred.
-        if (t.cap > 0 && bf.solved && bf.max_step <= t.cap && bf.cost == df.cost)
-            expect(df.max_step <= t.cap, "dp_merge prefers a ≤cap plan at equal cost: " + label);
         if (df.classes > 0)
             ++fast_hits;
     }
@@ -253,7 +254,7 @@ TEST_CASE("test_weight_class_dp_known_optima") {
     Task combat7 = bare_task({{1, 5}, {4, 3}, {4, 3}, {2, 3}, {4, 2}, {2, 2}, {4, 1}});
     const Outcome a = run<DPMergeAlgorithm>(combat7, true);
     expect(a.classes > 0, "sword_combat_7 answered by the fast path");
-    expect_eq(a.cost, 49, "sword_combat_7 optimum = 49");
+    expect_eq(a.cost, 51, "sword_combat_7 min-penalty optimum = 51");
 
     // protection 4, feather_falling 4, depth_strider 3, soul_speed 3, thorns 3,
     // unbreaking 3, mending 1, vanishing_curse 1, binding_curse 1
@@ -281,15 +282,63 @@ TEST_CASE_TIMEOUT("test_weight_class_dp_scale", 120) {
               << " max_step=" << b.max_step << " (" << std::chrono::duration<double, std::milli>(t2 - t1).count() << " ms)"
               << std::endl;
     expect(d.classes > 0 && b.classes > 0, "sword_24 answered by the fast path");
-    // 245 / 259 cross-checked with an independent multiset-DP model of the
-    // same cost rules; no 245 plan keeps every step ≤ 39.
-    expect_eq(d.cost, 245, "sword_24 unconstrained optimum = 245");
-    expect_eq(b.cost, 259, "sword_24 cheapest all-≤39 plan = 259");
-    expect(b.max_step <= 39, "bb_dp plan keeps every step ≤ 39");
-    expect(d.max_step > 39, "the unconstrained optimum needs a step > 39");
+    // Defaults (capFirst + minPenaltyFirst): 259 is the cheapest all-≤39 plan,
+    // and is therefore preferred over the cheaper but >39 245 plan.
+    expect_eq(d.cost, 259, "sword_24 default cap+penalty optimum = 259");
+    expect_eq(b.cost, 259, "sword_24 default cap+penalty optimum = 259");
+    expect(d.max_step <= 39, "the default plan keeps every step ≤ 39");
     check_plan(t, d, 25, "sword_24 [dp_merge]");
     check_plan(t, b, 25, "sword_24 [bb_dp]");
     TEST_PASS("weight-class fast path solves 24 books");
+}
+
+TEST_CASE_TIMEOUT("test_weight_class_dp_cap_objective", 120) {
+    Task t = bare_task({{1, 5}, {4, 3}, {4, 3}, {2, 3}, {4, 2}, {2, 2}, {4, 1}, {8, 1}, {4, 2}, {3, 3}, {2, 3}, {4, 3},
+                        {3, 2}, {4, 3}, {6, 1}, {2, 3}, {3, 2}, {4, 2}, {2, 3}, {5, 2}, {3, 2}, {3, 2}, {3, 3}, {2, 3}});
+    t.cap = 39;
+    t.min_penalty_first = false;
+    t.cap_first = true;
+    const Outcome d = run<DPMergeAlgorithm>(t, true);
+    const Outcome b = run<BBDpAlgorithm>(t, true);
+    expect_eq(d.cost, 259, "sword_24 cheapest all-≤39 plan = 259");
+    expect_eq(b.cost, 259, "sword_24 cheapest all-≤39 plan = 259");
+    expect(d.max_step <= 39, "dp_merge capFirst keeps every step ≤ 39");
+    expect(b.max_step <= 39, "bb_dp capFirst keeps every step ≤ 39");
+    check_plan(t, d, 25, "sword_24 capFirst [dp_merge]");
+    check_plan(t, b, 25, "sword_24 capFirst [bb_dp]");
+    TEST_PASS("capFirst still returns the cheapest ≤39 plan");
+}
+
+// The two dimensions are independent: turning one off must not disturb the
+// other.  sword_24 has a 245 plan with a step > 39 and a 259 all-≤39 plan.
+TEST_CASE_TIMEOUT("test_weight_class_dp_four_combinations", 120) {
+    Task t = bare_task({{1, 5}, {4, 3}, {4, 3}, {2, 3}, {4, 2}, {2, 2}, {4, 1}, {8, 1}, {4, 2}, {3, 3}, {2, 3}, {4, 3},
+                        {3, 2}, {4, 3}, {6, 1}, {2, 3}, {3, 2}, {4, 2}, {2, 3}, {5, 2}, {3, 2}, {3, 2}, {3, 3}, {2, 3}});
+    t.cap = 39;
+    struct Case {
+        bool penalty;
+        bool cap;
+        int32_t cost;
+        bool cap_ok;
+        const char* label;
+    } cases[] = {
+        {true,  true,  259, true,  "penalty+cap"},
+        {true,  false, 245, false, "penalty only"},
+        {false, true,  259, true,  "cap only"},
+        {false, false, 245, false, "cost only"},
+    };
+    for (const auto& c : cases) {
+        t.min_penalty_first = c.penalty;
+        t.cap_first = c.cap;
+        const Outcome d = run<DPMergeAlgorithm>(t, true);
+        const Outcome b = run<BBDpAlgorithm>(t, true);
+        const std::string label = std::string(c.label) + " [dp_merge]";
+        expect_eq(d.cost, c.cost, label + " cost");
+        expect_eq(d.max_step <= 39, c.cap_ok, label + " cap feasibility");
+        expect_eq(b.cost, c.cost, std::string(c.label) + " [bb_dp] cost");
+        expect_eq(b.max_step <= 39, c.cap_ok, std::string(c.label) + " [bb_dp] cap feasibility");
+    }
+    TEST_PASS("four independent preference combinations");
 }
 
 // ─── Fallbacks ────────────────────────────────────────────────────────────

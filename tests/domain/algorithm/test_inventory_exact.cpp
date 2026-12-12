@@ -210,8 +210,15 @@ TEST_CASE_TIMEOUT("test_inventory_exact_corpus", 600) {
         }
 
         const std::string label = "trial " + std::to_string(trial);
-        const AlgorithmInput in = inventory_input(reg, target, items, 0);
-        const AlgorithmInput in39 = inventory_input(reg, target, items, 39);
+        // This corpus compares cost-optimal exact search against hamming; pin
+        // the penalty dimension off so it does not trade cost for a lower
+        // final prior_penalty.  capFirst remains on (cap=0 disables it).
+        AlgorithmInput in = inventory_input(reg, target, items, 0);
+        in.config.search.min_penalty_first = false;
+        in.config.search.cap_first = true;
+        AlgorithmInput in39 = inventory_input(reg, target, items, 39);
+        in39.config.search.min_penalty_first = false;
+        in39.config.search.cap_first = true;
         if (InventoryPoolResolver{}.resolve(in).size() < 2)
             continue;
         ++instances;
@@ -285,14 +292,14 @@ TEST_CASE_TIMEOUT("test_inventory_exact_large_selection_fallback", 120) {
         items.push_back(book({{SHARP, 1}}));
     const AlgorithmInput in = inventory_input(reg, target, items, 39);
 
-    expect(DefaultResolver{}.resolve(in).size() > BBDpAlgorithm::kInventoryExactMax,
-           "the selection itself exceeds the exact-search limit");
+    expect(DefaultResolver{}.resolve(in).size() > 16,
+           "the selection itself exceeds the old 16-item fast-path threshold");
     const Outcome ham = run<HammingAlgorithm>(in);
     const Outcome bb = run<BBDpAlgorithm>(in);
     std::cout << "  17-item selection: hamming solved=" << ham.solved << "; bb_dp solved=" << bb.solved << " cost=" << bb.cost
               << " steps=" << bb.steps.size() << std::endl;
     expect(!ham.solved, "hamming's tier pairing cannot build sharpness V from sixteen level-I books");
-    expect(bb.solved, "bb_dp falls through to the exact search when hamming finds no plan");
+    expect(bb.solved, "bb_dp runs the exact search even when hamming finds no plan");
     if (bb.solved)
         check_plan(in, bb, "16 x sharpness I");
     TEST_PASS("inventory: oversized selection — hamming first, exact search as fallback");

@@ -65,12 +65,6 @@ public:
     /// direct mode is unchanged (DefaultResolver).
     std::unique_ptr<IResolver> get_resolver() const noexcept override;
 
-    /// Inventory working sets above this size try the hamming construction
-    /// first and run the exact search only when it finds no plan (reachable
-    /// only when DefaultResolver's own selection exceeds
-    /// InventoryPoolResolver::kPoolMax).
-    static constexpr size_t kInventoryExactMax = 16;
-
 private:
     struct ParetoEntry {
         int64_t cost{0};         // total cumulative cost (levels)
@@ -104,6 +98,7 @@ private:
     const EnchReg *_ench_reg{nullptr};
     Item _target;  // full solve target (type + enchantments)
     bool _inventory{false};  // inventory mode: any target-meeting subset is a plan
+    bool _min_penalty_first{false}; // ppn-first: a cost bound is not admissible
 
     // Base items in canonical order — every recursive subproblem is a subset
     // of this array, identified by a bitmask (see `_cache` key).

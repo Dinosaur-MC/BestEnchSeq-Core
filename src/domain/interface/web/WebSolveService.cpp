@@ -86,10 +86,9 @@ SolveRequest build_request(const WebTaskDto& dto, const BesqContext& ctx) {
         req.payload = DirectPayload{build_source(dto.source)};
     }
 
-    // Mode-appropriate default (mirrors the CLI and C ABI): direct → dp_merge,
-    // inventory → bb_dp (exact over a candidate pool, ≤cap plans first; very
-    // large selections fall back to hamming inside bb_dp).
-    req.algorithm = dto.algorithm.empty() ? (inventory ? "bb_dp" : "dp_merge") : dto.algorithm;
+    // Default (mirrors the CLI and C ABI): bb_dp in both modes, exact over the
+    // resolver's candidate pool; the two flags decide the selection order.
+    req.algorithm = dto.algorithm.empty() ? "bb_dp" : dto.algorithm;
     req.forge_config.platform = MCE::Java;
     // "允许不兼容" 接通（batch C）：wire 键 ignore_incompatible → ForgeConfig 的
     // ignore_imcompatible（内部拼写保留）。默认 false = 严格冲突。
@@ -102,6 +101,12 @@ SolveRequest build_request(const WebTaskDto& dto, const BesqContext& ctx) {
         req.search_config.max_search_time = std::chrono::milliseconds(dto.max_search_time_ms);
     if (dto.max_threads > 0)
         req.search_config.max_threads = dto.max_threads;
+    req.search_config.min_penalty_first = dto.options.min_penalty_first;
+    req.search_config.cap_first = dto.options.cap_first;
+    if (dto.options.max_step_cost >= 0)
+        req.search_config.max_step_cost = dto.options.max_step_cost;
+    else if (dto.options.max_step_cost < -1)
+        throw std::runtime_error(tr_fmt("cli.err.invalid_value", dto.options.max_step_cost));
     return req;
 }
 
@@ -149,7 +154,7 @@ WebSolveService::EventMeta WebSolveService::meta_from_dto(const WebTaskDto& dto)
     EventMeta meta;
     meta.target = dto_target_summary(dto.target);
     meta.mode = dto.items.empty() ? "direct" : "inventory";
-    meta.algorithm = dto.algorithm.empty() ? (meta.mode == "inventory" ? "bb_dp" : "dp_merge") : dto.algorithm;
+    meta.algorithm = dto.algorithm.empty() ? "bb_dp" : dto.algorithm;
     return meta;
 }
 

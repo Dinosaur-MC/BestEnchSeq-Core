@@ -2,7 +2,6 @@
 #include "common/utils/thread/ThreadPool.h"
 #include "domain/algorithm/ExecutionContext.h"
 #include "domain/algorithm/components/SearchUtils.h"
-#include "domain/algorithm/_strategies/hamming/HammingAlgorithm.h"
 #include "domain/algorithm/components/WeightClassDp.h"
 #include "domain/algorithm/resolvers/IResolver.h"
 #include "domain/algorithm/resolvers/InventoryPoolResolver.h"
@@ -462,7 +461,9 @@ const BBDpAlgorithm::Frontier& BBDpAlgorithm::solve(uint64_t mask,
             }
 
             // Post-layer prunes (same semantics as the old recursion).
-            const int32_t dyn_bound = _best_cost.load(std::memory_order_relaxed);
+            // A cost bound is not admissible when min_penalty_first is on: a
+            // lower-ppn plan may cost more than the cheapest plan found so far.
+            const int32_t dyn_bound = _min_penalty_first ? INT32_MAX : _best_cost.load(std::memory_order_relaxed);
             if (dyn_bound < INT32_MAX) {
                 result.entries.erase(
                     std::remove_if(result.entries.begin(), result.entries.end(),
@@ -528,6 +529,9 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
 
     ctx.report_progress(0, ProgressStatus::Starting);
     _inventory = input.is_inventory();
+    const bool min_penalty_first = input.config.search.min_penalty_first;
+    const bool cap_first         = input.config.search.cap_first;
+    _min_penalty_first           = min_penalty_first;
 
     auto items = get_resolver()->resolve(input);
     normalize_base_equipment(items);
@@ -560,8 +564,9 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
     // SearchConfig.extra["bb_dp.weight_class"]=off) fall through.
     if (WeightClassDp::enabled(input.config.search, name())) {
         WeightClassDp::Options opt;
-        opt.objective     = WeightClassDp::Objective::CapFirst;
-        opt.max_step_cost = input.config.search.max_step_cost;
+        opt.min_penalty_first = min_penalty_first;
+        opt.cap_first         = cap_first;
+        opt.max_step_cost     = cap_first ? input.config.search.max_step_cost : 0;
         auto fast = WeightClassDp::solve(items, input.target, input.registry, _forge_engine, opt, ctx);
         if (fast.status == WeightClassDp::Status::Cancelled) {
             _diag.status = "Cancelled";
@@ -577,22 +582,6 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
             ctx.report_progress(100, ProgressStatus::Complete);
             return;
         }
-    }
-
-    // Inventory working sets this large are rare (e.g. many low-level books
-    // combined for one enchant) and can take the exact search seconds to
-    // minutes.  Try the hamming construction first — the previous inventory
-    // default, so bb_dp is never slower or worse than it was — and only when it
-    // finds no plan fall through to the exact search below (bounded by
-    // max_search_time).  hamming reports its own progress on ctx, so a failed
-    // attempt shows a "no solution" progress frame before the search resumes.
-    if (_inventory && items.size() > kInventoryExactMax) {
-        HammingAlgorithm fallback;
-        fallback.init(input, ctx);
-        fallback.execute(input, ctx);
-        if (!ctx.get_solutions().empty() || ctx.is_cancelled())
-            return;
-        ctx.report_progress(0, ProgressStatus::Starting);
     }
 
     const int32_t cap        = input.config.search.max_step_cost;
@@ -621,6 +610,13 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
                                         _forge_engine, *_ench_reg, _target,
                                         h_buf, h_dirty);
     }
+
+    // A cost bound is not a valid bound when min_penalty_first is on: a
+    // low-ppn plan can be more expensive than the cheapest plan.  Keep the
+    // construction for the anytime fallback/diagnostics, but do not prune the
+    // exact search by cost in that mode.
+    if (min_penalty_first)
+        bound = INT32_MAX;
 
     canonicalize(items);
     _base_items = items;
@@ -668,10 +664,25 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
     auto find_best = [&](const Frontier& full) -> const ParetoEntry* {
         const ParetoEntry* best = nullptr;
         auto consider = [&](const Frontier& f) {
-            for (const auto& e : f.entries)
-                if (!e.step_tree.empty() && meets_target(e.item, _target))
-                    if (!best || e.cost < best->cost)
+            for (const auto& e : f.entries) {
+                if (e.step_tree.empty() || !meets_target(e.item, _target))
+                    continue;
+                if (!best)
+                    best = &e;
+                else {
+                    const bool e_cap = !cap_first || cap <= 0 || e.max_step <= cap;
+                    const bool b_cap = !cap_first || cap <= 0 || best->max_step <= cap;
+                    bool better = false;
+                    if (e_cap != b_cap)
+                        better = e_cap;
+                    else if (min_penalty_first && e.item.ppn != best->item.ppn)
+                        better = e.item.ppn < best->item.ppn;
+                    else
+                        better = e.cost < best->cost;
+                    if (better)
                         best = &e;
+                }
+            }
         };
         if (!_inventory) {
             consider(full);
@@ -702,7 +713,7 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
     const ParetoEntry* best = nullptr;
     _diag.dp_pass_b_ran = false;
 
-    if (cap > 0) {
+    if (cap_first && cap > 0) {
         // Seed the B&B bound only if the hamming construction is itself fully
         // ≤cap (an infeasible construction's cost is not an achievable bound
         // inside the constrained space).  Otherwise start unbound — the cap
@@ -738,7 +749,7 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
         _overflow.clear();
         _prepare_cache(items.size());
         _best_cost.store(bound, std::memory_order_relaxed);
-        _diag.dp_pass_b_ran = true;
+        _diag.dp_pass_b_ran = cap_first && cap > 0;
         const Frontier& frontier = solve(full_mask, 0, beam_width,
                                          /*parallelize=*/true, /*final_level=*/true, ctx);
         fill_cache_diag();  // Tier-0 state-space metrics from Pass B's cache

@@ -246,7 +246,7 @@ TEST_CASE("test_already_met_args_parse") {
     auto config = CLIApp::parse(5, const_cast<char**>(argv));
     expect(config.target == "diamond_sword[sharpness=5]", "target should be the bracketed inline item");
     expect(config.source == "sharpness=5", "source should be sharpness=5");
-    expect(config.algorithm == "dp_merge", "default algorithm should be dp_merge");
+    expect(config.algorithm == "bb_dp", "default algorithm should be bb_dp");
     TEST_PASS("already-met args parse");
 }
 
@@ -468,6 +468,44 @@ TEST_CASE("test_inventory_solve_request_wiring") {
                    req.target_item.enchantments.find(NSID("minecraft:knockback")) != req.target_item.enchantments.end(),
                "CLI --target overrides JSON target");
         TEST_PASS("inventory wiring: CLI --target/--algorithm override JSON");
+    }
+
+    // JSON options → two independent SearchConfig flags + max_step_cost;
+    // CLI --algo-opt wins.
+    {
+        TempInvFile f(R"({
+            "target": { "item": "diamond_sword", "enchants": [{"id":"sharpness","level":5}] },
+            "items": [],
+            "options": { "minPenaltyFirst": false, "capFirst": true, "max_step_cost": 30 }
+        })");
+        const char* argv[] = {"besq", "--input", f.c_str()};
+        auto config = CLIApp::parse(3, const_cast<char**>(argv));
+        auto req = CLIApp::build_solve_request(config, ctx);
+        expect(!req.search_config.min_penalty_first, "JSON minPenaltyFirst parsed");
+        expect(req.search_config.cap_first, "JSON capFirst parsed");
+        expect(req.search_config.max_step_cost == 30, "JSON max_step_cost parsed");
+
+        const char* argv2[] = {"besq", "--input", f.c_str(), "--algo-opt", "minPenaltyFirst=true,capFirst=false"};
+        auto config2 = CLIApp::parse(5, const_cast<char**>(argv2));
+        auto req2 = CLIApp::build_solve_request(config2, ctx);
+        expect(req2.search_config.min_penalty_first && !req2.search_config.cap_first,
+               "--algo-opt flags beat JSON options");
+        TEST_PASS("inventory wiring: options + --algo-opt precedence");
+    }
+
+    // Invalid --algo-opt boolean is rejected (not silently coerced).
+    {
+        bool threw = false;
+        try {
+            const char* argv[] = {"besq", "--target", "diamond_sword[sharpness=5]",
+                                  "--source", "sharpness=2", "--algo-opt", "capFirst=fastest"};
+            auto config = CLIApp::parse(7, const_cast<char**>(argv));
+            CLIApp::build_solve_request(config, ctx);
+        } catch (const std::runtime_error& e) {
+            threw = std::string(e.what()).find("fastest") != std::string::npos;
+        }
+        expect(threw, "invalid option value throws");
+        TEST_PASS("inventory wiring: invalid option value rejected");
     }
 }
 

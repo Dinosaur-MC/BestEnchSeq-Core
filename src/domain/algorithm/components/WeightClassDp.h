@@ -47,15 +47,6 @@ struct SearchConfig;
 /// its general search — the fast path can never return a wrong plan.
 class WeightClassDp {
 public:
-    enum class Objective : uint8_t {
-        /// dp_merge: cheapest plan; among equal-cost plans prefer one whose
-        /// every step is ≤ cap (the optimum cost never changes).
-        MinCost,
-        /// bb_dp: cheapest plan whose every step is ≤ cap; when none exists,
-        /// the cheapest plan overall (bb_dp's Pass A / Pass B semantics).
-        CapFirst,
-    };
-
     enum class Status : uint8_t {
         Ineligible, ///< input shape not covered, over budget, or replay mismatch — run the general search
         Solved,     ///< `steps` holds an optimal plan
@@ -68,8 +59,12 @@ public:
     static constexpr uint64_t kDefaultSplitBudget = 64'000'000;
 
     struct Options {
-        Objective objective = Objective::MinCost;
+        /// Two independent dimensions, four combinations; see SolvePreferences.
+        bool min_penalty_first = false;
+        bool cap_first         = false;
         int32_t max_step_cost = 0; ///< per-step cap, ≤ 0 = none
+        /// Preserved for callers that only need the cheapest plan; if both
+        /// booleans are false this is equivalent to the old MinCost.
         uint64_t split_budget = kDefaultSplitBudget;
     };
 

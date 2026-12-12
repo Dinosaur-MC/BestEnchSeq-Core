@@ -106,6 +106,9 @@ InventoryInput InventoryParser::build_inventory(const InvTaskDto& dto,
 
     out.algorithm = dto.algorithm;
     out.profile = dto.profile;
+    out.min_penalty_first = dto.options.min_penalty_first;
+    out.cap_first = dto.options.cap_first;
+    out.max_step_cost = dto.options.max_step_cost;
     return out;
 }
 
