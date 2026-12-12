@@ -48,14 +48,19 @@ public:
     std::unique_ptr<IForgeEngine> get_forge_engine() const noexcept override {
         return std::make_unique<ForgeEngine>(_forge_engine);
     }
+    /// direct: merge every resolver item.  inventory: exact over the
+    /// resolver-kept items, choosing the cheapest subset that meets the target.
     AlgorithmMode supported_mode() const noexcept override {
-        return AlgorithmMode::direct;
+        return AlgorithmMode::direct | AlgorithmMode::inventory;
     }
 
     // ── Serialization support ─────────────────────────────────────────
     void init(const AlgorithmInput &input, const ExecutionContext &ctx) override;
     IAlgorithmSerializer *get_serializer() noexcept override;
     const IAlgorithmSerializer *get_serializer() const noexcept override;
+    /// Inventory mode searches a wider candidate pool (InventoryPoolResolver);
+    /// direct mode is unchanged (DefaultResolver).
+    std::unique_ptr<IResolver> get_resolver() const noexcept override;
     bool is_resumable() const noexcept override { return true; }
 
     friend class DPMergeStateSerializer;
@@ -64,12 +69,13 @@ private:
     struct ParetoEntry {
         int64_t cost{0};         // total cumulative cost (levels), int64_t to prevent overflow
         uint8_t ppn{0};           // prior work penalty
+        int32_t max_step{0};      // max single-step cost in this history
         Item item;                // the resulting item
         StepTree step_tree;       // merge history (shared DAG)
 
         ParetoEntry() = default;
-        ParetoEntry(int64_t c, uint8_t p, Item i, StepTree t)
-            : cost(c), ppn(p), item(std::move(i)), step_tree(std::move(t)) {}
+        ParetoEntry(int64_t c, uint8_t p, int32_t ms, Item i, StepTree t)
+            : cost(c), ppn(p), max_step(ms), item(std::move(i)), step_tree(std::move(t)) {}
     };
 
     struct Frontier {
@@ -81,6 +87,14 @@ private:
 
         void insert(ParetoEntry entry);
         bool empty() const { return entries.empty(); }
+    };
+
+    /// Overflow arena for the map fallback.  The mask is retained so inventory
+    /// selection can scan every solved subset in ascending mask order rather
+    /// than in parallel-completion order.
+    struct OverflowEntry {
+        uint64_t mask{0};
+        std::unique_ptr<Frontier> frontier;
     };
 
     // Memoisation cache: subset identified by a bitmask over the canonicalised
@@ -95,11 +109,11 @@ private:
     bool _using_flat{false};
     std::unique_ptr<std::atomic<Frontier*>[]> _flat_cache;
     size_t _flat_capacity{0};
-    // Owns every published frontier for the whole pass, so cache-returned
-    // references are stable.  Also used as the pass-lifetime overflow arena
-    // for the map fallback.
+    // Owns every published flat-cache frontier for the whole pass, so
+    // cache-returned references are stable.  The map fallback uses _overflow.
     std::vector<std::unique_ptr<Frontier>> _owners;
     std::mutex _owners_mutex;
+    std::vector<OverflowEntry> _overflow;
 
     ForgeEngine _forge_engine;
     const EnchReg* _ench_reg{nullptr};

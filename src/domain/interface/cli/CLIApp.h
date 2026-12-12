@@ -28,7 +28,7 @@ public:
         enum class AlgoAction { none, list, set_dir, inspect };
 
         Cmd cmd = Cmd::solve;
-        std::string algorithm = "dp_merge";
+        std::string algorithm = "bb_dp";
         bool algorithm_explicit = false;
         bool profile_explicit   = false;
         std::string mode      = "direct";   // 内部语义保留：--source 推断（build_solve_request）

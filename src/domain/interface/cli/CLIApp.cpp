@@ -1571,16 +1571,40 @@ void CLIApp::apply_config_pairs(const std::string& config_pairs, algorithm::Forg
     }
 }
 
-// apply_algo_opts — parse --algo-opt k=v,k=v into SearchConfig::extra.
-// Values are arbitrary strings; keys are strategy-owned (namespaced by the
-// strategy that reads them). Shape validated in parse(); here we only split.
+// apply_algo_opts — parse --algo-opt k=v,k=v into SearchConfig.  The solver
+// dimensions `minPenaltyFirst` / `capFirst` and `max_step_cost` are lifted
+// into typed fields; everything else goes to SearchConfig::extra.
 void CLIApp::apply_algo_opts(const std::string& algo_opts, algorithm::SearchConfig& cfg) {
     if (algo_opts.empty()) return;
     for (const auto& pair : string_utils::split(algo_opts, ',')) {
         auto eq = pair.find('=');
         if (eq == std::string::npos || eq == 0 || eq + 1 >= pair.size())
             throw std::runtime_error(tr_fmt("cli.err.invalid_algo_opt", pair));
-        cfg.extra.emplace(pair.substr(0, eq), pair.substr(eq + 1));
+        const auto key = pair.substr(0, eq);
+        const auto value = pair.substr(eq + 1);
+        if (key == "minPenaltyFirst" || key == "min-penalty-first" || key == "penalty") {
+            bool on = false;
+            if (!algorithm::parse_solve_bool(value, on))
+                throw std::runtime_error(tr_fmt("cli.err.invalid_value", value));
+            cfg.min_penalty_first = on;
+        } else if (key == "capFirst" || key == "cap-first" || key == "cap") {
+            bool on = false;
+            if (!algorithm::parse_solve_bool(value, on))
+                throw std::runtime_error(tr_fmt("cli.err.invalid_value", value));
+            cfg.cap_first = on;
+        } else if (key == "max_step_cost" || key == "max-step-cost") {
+            try {
+                size_t used = 0;
+                const int v = std::stoi(value, &used);
+                if (used != value.size() || v < 0)
+                    throw std::invalid_argument("range");
+                cfg.max_step_cost = v;
+            } catch (const std::exception&) {
+                throw std::runtime_error(tr_fmt("cli.err.invalid_value", value));
+            }
+        } else {
+            cfg.extra.emplace(key, value);
+        }
     }
 }
 
@@ -1638,9 +1662,16 @@ SolveRequest CLIApp::build_solve_request(const Config& config, BesqContext& ctx)
                     throw std::runtime_error(tr("cli.err.inventory_requires_target"));
             }
             request.payload = InventoryPayload{std::move(inv.items), std::move(inv.priorities)};
-            // algorithm：CLI 显式 > JSON > 默认 hamming
+            // algorithm：CLI 显式 > JSON > 默认 bb_dp（库存模式精确搜索）
             request.algorithm = config.algorithm_explicit ? config.algorithm
-                : (!inv.algorithm.empty() ? inv.algorithm : "hamming");
+                : (!inv.algorithm.empty() ? inv.algorithm : "bb_dp");
+            // options 的两个独立维度 + max_step_cost（JSON 输入级）
+            request.search_config.min_penalty_first = inv.min_penalty_first;
+            request.search_config.cap_first = inv.cap_first;
+            if (inv.max_step_cost >= 0)
+                request.search_config.max_step_cost = inv.max_step_cost;
+            else if (inv.max_step_cost < -1)
+                throw std::runtime_error(tr_fmt("cli.err.invalid_value", inv.max_step_cost));
         } else {
             // ── --source 物品列表（逗号分隔 item 或 item[ench]）→ inventory ──
             std::vector<Item> items;
@@ -1657,9 +1688,9 @@ SolveRequest CLIApp::build_solve_request(const Config& config, BesqContext& ctx)
                 throw std::runtime_error(tr_fmt("cli.err.invalid_value", config.source));
             request.target_item = ItemParser::parse(config.target, ctx.enchantments(), ctx.equipment());
             request.payload = InventoryPayload{std::move(items), {}};
-            // 物品列表 inventory：显式 --algorithm 优先，否则默认 hamming
-            //（与 --input JSON 路径一致；dp_merge 为 direct-only）
-            request.algorithm = config.algorithm_explicit ? config.algorithm : "hamming";
+            // 物品列表 inventory：显式 --algorithm 优先，否则默认 bb_dp
+            //（与 --input JSON 路径一致）
+            request.algorithm = config.algorithm_explicit ? config.algorithm : "bb_dp";
         }
         // 防御性不变式（invalid_mode 路径保留；切片 1 恒不触发）
         if (request.mode != AlgorithmMode::direct && request.mode != AlgorithmMode::inventory)

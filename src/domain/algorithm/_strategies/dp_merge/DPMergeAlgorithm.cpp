@@ -3,7 +3,9 @@
 #include "common/utils/thread/ThreadPool.h"
 #include "domain/algorithm/ExecutionContext.h"
 #include "domain/algorithm/components/SearchUtils.h"
+#include "domain/algorithm/components/WeightClassDp.h"
 #include "domain/algorithm/resolvers/IResolver.h"
+#include "domain/algorithm/resolvers/InventoryPoolResolver.h"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -23,20 +25,21 @@ using namespace algorithm;
 void DPMergeAlgorithm::Frontier::insert(ParetoEntry entry) {
     const Item& item = entry.item;
 
-    // Cross-ppn Pareto domination over the same (type, enchset):
-    //   - an existing entry with ≤ ppn and ≤ cost dominates `entry` → drop it;
-    //   - `entry` with ≤ ppn and ≤ cost dominates an existing entry → remove it.
-    // Future merge cost depends only on (type, enchset, ppn), so the dominated
-    // entry can never lead to a strictly better result.  (Ported from bb_dp —
-    // the previous insert only replaced an exact (ppn, type, enchset) match,
-    // keeping dominated entries and bloating the frontier.)
+    // Three-way Pareto domination over the same (type, enchset): ppn, the max
+    // single-step cost, and total cost.  The max-step dimension is needed by
+    // the cap dimension: a cheaper plan that exceeds the cap must not prune a
+    // more expensive plan that is fully within it.  The extra dimension is
+    // harmless for the other three combinations (it only retains candidates).
     for (auto it = entries.begin(); it != entries.end();) {
-        if (it->item.type == item.type && it->item.enchs == item.enchs) {
-            if (it->ppn <= entry.ppn && it->cost <= entry.cost) {
+        // Same resulting item (type, durability, enchantments): future forge
+        // cost then depends only on ppn.  Durability matters in inventory mode
+        // (equipment + equipment repairs); in direct mode it is constant.
+        if (it->item.type == item.type && it->item.dur == item.dur && it->item.enchs == item.enchs) {
+            if (it->ppn <= entry.ppn && it->max_step <= entry.max_step && it->cost <= entry.cost) {
                 ++dropped;  // candidate eliminated by Pareto domination
                 return;     // entry is dominated
             }
-            if (entry.ppn <= it->ppn && entry.cost <= it->cost) {
+            if (entry.ppn <= it->ppn && entry.max_step <= it->max_step && entry.cost <= it->cost) {
                 ++dropped;  // existing entry pruned (replaced by a dominant one)
                 it = entries.erase(it);  // entry dominates existing
                 continue;
@@ -76,6 +79,7 @@ void DPMergeAlgorithm::canonicalize(std::vector<Item>& items) noexcept {
 void DPMergeAlgorithm::_prepare_cache(size_t n) {
     _using_flat = (n <= FLAT_CACHE_MAX_BITS);
     _owners.clear();
+    _overflow.clear();
     if (_using_flat) {
         const size_t slots = size_t{1} << n;  // n ≤ 20 → ≤ 1M slots
         if (!_flat_cache || _flat_capacity != slots) {
@@ -130,8 +134,8 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::cache_put(uint64_t mask, std
         return *slot->second;
     }
     // Past the cap: hold the frontier in the pass-lifetime overflow arena.
-    _owners.push_back(std::move(f));
-    return *_owners.back();
+    _overflow.push_back(OverflowEntry{mask, std::move(f)});
+    return *_overflow.back().frontier;
 }
 
 // ─── solve (recursive DP with memoization) ─────────────────────────────────
@@ -153,7 +157,7 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::solve(uint64_t mask, bool pa
     if (n == 1) {
         auto f = std::make_unique<Frontier>();
         const Item& it = _base_items[static_cast<size_t>(std::countr_zero(mask))];
-        f->entries.push_back(ParetoEntry{0, it.ppn, it, StepTree{}});
+        f->entries.push_back(ParetoEntry{0, it.ppn, 0, it, StepTree{}});
         return cache_put(mask, std::move(f));
     }
 
@@ -175,12 +179,12 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::solve(uint64_t mask, bool pa
         if (_forge_engine.is_forgeable(a, b)) {
             auto [result, cost] = _forge_engine.forge(a, b, *_ench_reg);
             auto tree = make_leaf(a, b, result, cost);
-            f->insert(ParetoEntry{cost, result.ppn, std::move(result), std::move(tree)});
+            f->insert(ParetoEntry{cost, result.ppn, cost, std::move(result), std::move(tree)});
         }
         if (_forge_engine.is_forgeable(b, a)) {
             auto [result, cost] = _forge_engine.forge(b, a, *_ench_reg);
             auto tree = make_leaf(b, a, result, cost);
-            f->insert(ParetoEntry{cost, result.ppn, std::move(result), std::move(tree)});
+            f->insert(ParetoEntry{cost, result.ppn, cost, std::move(result), std::move(tree)});
         }
         return cache_put(mask, std::move(f));
     }
@@ -218,6 +222,7 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::solve(uint64_t mask, bool pa
             auto tree = make_tree(a.step_tree.root_ptr(), b.step_tree.root_ptr(),
                                   a.item, b.item, new_item, cost);
             local.insert(ParetoEntry{total, new_item.ppn,
+                                     std::max({a.max_step, b.max_step, cost}),
                                      std::move(new_item), std::move(tree)});
         }
         if (_forge_engine.is_forgeable(b.item, a.item)) {
@@ -230,6 +235,7 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::solve(uint64_t mask, bool pa
             auto tree = make_tree(b.step_tree.root_ptr(), a.step_tree.root_ptr(),
                                   b.item, a.item, new_item, cost);
             local.insert(ParetoEntry{total, new_item.ppn,
+                                     std::max({a.max_step, b.max_step, cost}),
                                      std::move(new_item), std::move(tree)});
         }
     };
@@ -297,6 +303,10 @@ const DPMergeAlgorithm::Frontier& DPMergeAlgorithm::solve(uint64_t mask, bool pa
 
 // ─── Serialization support ─────────────────────────────────────────────────
 
+std::unique_ptr<IResolver> DPMergeAlgorithm::get_resolver() const noexcept {
+    return std::make_unique<InventoryPoolResolver>();
+}
+
 IAlgorithmSerializer *DPMergeAlgorithm::get_serializer() noexcept {
     if (!_serializer)
         _serializer = std::make_unique<DPMergeStateSerializer>();
@@ -363,6 +373,38 @@ void DPMergeAlgorithm::execute(const AlgorithmInput &input, ExecutionContext& ct
         return;
     }
 
+    const bool min_penalty_first = input.config.search.min_penalty_first;
+    const bool cap_first         = input.config.search.cap_first;
+    const int32_t cap            = input.config.search.max_step_cost;
+
+    // Weight-class fast path: exact for the usual direct-mode shape (bare or
+    // sourced equipment + disjoint compatible books), polynomial in the number
+    // of distinct book weights.  Same optimum cost as the partition DP below;
+    // among equal-cost plans it prefers one with every step ≤ max_step_cost.
+    // Ineligible inputs (and SearchConfig.extra["dp_merge.weight_class"]=off)
+    // fall through to the general search.
+    if (WeightClassDp::enabled(input.config.search, name())) {
+        WeightClassDp::Options opt;
+        opt.min_penalty_first = min_penalty_first;
+        opt.cap_first         = cap_first;
+        opt.max_step_cost     = cap_first ? cap : 0;
+        auto fast = WeightClassDp::solve(items, input.target, input.registry, _forge_engine, opt, ctx);
+        if (fast.status == WeightClassDp::Status::Cancelled) {
+            _diag.status = "Cancelled";
+            ctx.set_exit_diagnostics(_diag);
+            ctx.report_progress(100, ProgressStatus::Cancelled);
+            return;
+        }
+        if (fast.status == WeightClassDp::Status::Solved) {
+            fast.fill_diagnostics(_diag);
+            _diag.status = "Complete";
+            ctx.set_exit_diagnostics(_diag);
+            ctx.report_solution(std::move(fast.steps));
+            ctx.report_progress(100, ProgressStatus::Complete);
+            return;
+        }
+    }
+
     std::vector<Item> mutable_items = items;
     canonicalize(mutable_items);
 
@@ -406,8 +448,8 @@ void DPMergeAlgorithm::execute(const AlgorithmInput &input, ExecutionContext& ct
         _diag.normalized_explored_states = static_cast<int64_t>(solved);
     } else {
         // Map path: count map entries + the pass-lifetime overflow arena
-        // (cache_put past MAX_CACHE_ENTRIES lands in `_owners`).
-        const size_t solved = _cache.size() + _owners.size();
+        // (cache_put past MAX_CACHE_ENTRIES lands in `_overflow`).
+        const size_t solved = _cache.size() + _overflow.size();
         _diag.dp_subproblems_solved = solved;
         _diag.dp_cache_slots        = solved;
         _diag.normalized_explored_states = static_cast<int64_t>(solved);
@@ -420,12 +462,58 @@ void DPMergeAlgorithm::execute(const AlgorithmInput &input, ExecutionContext& ct
         return;
     }
 
+    // Direct mode must merge every resolver item (each gap book is needed), so
+    // only the full set can meet the target.  Inventory mode may leave kept
+    // items unused: any solved subset whose result meets the target is a
+    // complete plan, so scan them all (ascending mask order → deterministic
+    // tie-break).  Single items (empty history) are not plans.
     const ParetoEntry* best = nullptr;
-    for (const auto& entry : frontier.entries) {
-        if (meets_target(entry.item, _target)) {
-            if (!best || entry.cost < best->cost)
+    auto consider = [&](const Frontier& f) {
+        for (const auto& entry : f.entries) {
+            if (entry.step_tree.empty() || !meets_target(entry.item, _target))
+                continue;
+            if (!best) {
                 best = &entry;
+                continue;
+            }
+            const bool entry_cap_ok = !cap_first || cap <= 0 || entry.max_step <= cap;
+            const bool best_cap_ok  = !cap_first || cap <= 0 || best->max_step <= cap;
+            if (entry_cap_ok != best_cap_ok) {
+                if (entry_cap_ok)
+                    best = &entry;
+            } else if (min_penalty_first && entry.item.ppn != best->item.ppn) {
+                if (entry.item.ppn < best->item.ppn)
+                    best = &entry;
+            } else if (entry.cost < best->cost) {
+                best = &entry;
+            }
         }
+    };
+    if (input.is_inventory()) {
+        if (_using_flat && _flat_cache) {
+            for (size_t i = 0; i < _flat_capacity; ++i)
+                if (const Frontier* fp = _flat_cache[i].load(std::memory_order_relaxed))
+                    consider(*fp);
+        } else {
+            // Map path: merge cached and overflow frontiers and visit them in
+            // ascending mask order.  Overflow insertion order depends on which
+            // parallel worker finishes first, so scanning it in place would
+            // make equal-cost tie-breaks run-to-run nondeterministic.
+            std::vector<std::pair<uint64_t, const Frontier*>> solved;
+            solved.reserve(_cache.size() + _overflow.size());
+            for (const auto& kv : _cache)
+                solved.emplace_back(kv.first, kv.second.get());
+            for (const auto& e : _overflow)
+                solved.emplace_back(e.mask, e.frontier.get());
+            std::sort(solved.begin(), solved.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& [mask, f] : solved) {
+                (void)mask;
+                consider(*f);
+            }
+        }
+    } else {
+        consider(frontier);
     }
 
     if (best) {

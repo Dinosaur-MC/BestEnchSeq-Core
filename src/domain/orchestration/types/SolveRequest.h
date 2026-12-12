@@ -24,5 +24,5 @@ struct SolveRequest {
     SolvePayload payload;
     algorithm::ForgeConfig forge_config;
     algorithm::SearchConfig search_config;
-    std::string algorithm = "dp_merge";
+    std::string algorithm = "bb_dp";
 };
