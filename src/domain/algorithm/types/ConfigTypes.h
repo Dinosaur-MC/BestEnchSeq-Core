@@ -4,8 +4,38 @@
 #include <chrono>
 #include <cstdint>
 #include <map>
+#include <string_view>
 
 namespace algorithm {
+
+/// Two independent solver dimensions.  They are orthogonal, so a solve has
+/// four possible preference combinations:
+///   min_penalty_first | cap_first | result order
+///   ------------------+-----------+----------------------------------------
+///         true        |   true    | cap-feasible, final ppn n, total cost
+///         true        |   false   | final ppn n, total cost
+///         false       |   true    | cap-feasible, total cost
+///         false       |   false   | total cost
+/// "cap-feasible" means every step cost is <= SearchConfig::max_step_cost; it
+/// is a soft filter (when no cap-feasible plan exists, all plans are eligible
+/// and the remaining dimensions decide).  0 disables the cap dimension.
+/// "final ppn n" is the final item's prior_penalty (the RepairCost exponent).
+struct SolvePreferences {
+    bool min_penalty_first = true;
+    bool cap_first         = true;
+};
+
+inline bool parse_solve_bool(std::string_view s, bool& out) noexcept {
+    if (s == "1" || s == "true" || s == "on" || s == "yes") {
+        out = true;
+        return true;
+    }
+    if (s == "0" || s == "false" || s == "off" || s == "no") {
+        out = false;
+        return true;
+    }
+    return false;
+}
 
 // ─── Search configuration ─────────────────────────────────────────
 // Two-tier field contract (see docs/algotithm_designs/search-config-semantics.md):
@@ -46,10 +76,16 @@ struct SearchConfig : IBinarySerializable {
     /// hamming) ignore it.
     uint32_t max_threads = 0;
 
-    /// bb_dp-only: per-step anvil cost cap (vanilla Too-Expensive threshold =
-    /// 39). 0 = disabled. SOFT constraint — bb_dp first tries for a solution
-    /// where every step ≤ max_step_cost, then relaxes if none exists.
+    /// Per-step anvil cost cap (vanilla Too-Expensive threshold = 39).
+    /// 0 = disabled. SOFT constraint, consulted only when cap_first is true:
+    /// cap-feasible plans are preferred; if none exists, the remaining
+    /// dimensions decide.  With cap_first false it is ignored entirely.
     int32_t max_step_cost = 39;
+
+    /// Two independent preference dimensions (four combinations; see
+    /// SolvePreferences).  Defaults are both true.
+    bool min_penalty_first = true;
+    bool cap_first         = true;
     /// bb_dp-only: Pareto-frontier beam width. 0 = exact (unlimited frontier).
     int32_t beam_width = 0;
 
@@ -60,12 +96,15 @@ struct SearchConfig : IBinarySerializable {
     /// whole map.  Values are raw strings the owning strategy parses itself.
     /// std::map keeps keys sorted → deterministic binary serialization (stable
     /// checkpoint CRC).  Empty by default; adding a key here never changes
-    /// existing typed-field semantics.
+    /// existing typed-field semantics.  Built-in keys:
+    /// "dp_merge.weight_class" / "bb_dp.weight_class" = off|0|false disables
+    /// the weight-class fast path (components/WeightClassDp.h).
     std::map<std::string, std::string> extra;
 
     void serialize(ByteStreamWriter &w) const noexcept override {
         w << max_solutions << max_depth << memory_mb << max_threads << initial_bound
-          << static_cast<int64_t>(max_search_time.count()) << max_step_cost << beam_width;
+          << static_cast<int64_t>(max_search_time.count()) << max_step_cost << beam_width
+          << static_cast<uint8_t>((min_penalty_first ? 1u : 0u) | (cap_first ? 2u : 0u));
         w << static_cast<uint32_t>(extra.size());
         for (const auto &[k, v] : extra) {
             w << k << v;
@@ -73,8 +112,11 @@ struct SearchConfig : IBinarySerializable {
     }
     void deserialize(ByteStreamReader &r) noexcept override {
         int64_t t;
+        uint8_t prefs = 0;
         r >> max_solutions >> max_depth >> memory_mb >> max_threads >> initial_bound >> t >> max_step_cost >>
-            beam_width;
+            beam_width >> prefs;
+        min_penalty_first = (prefs & 1u) != 0;
+        cap_first         = (prefs & 2u) != 0;
         max_search_time = std::chrono::milliseconds(t);
         uint32_t n      = 0;
         r >> n;

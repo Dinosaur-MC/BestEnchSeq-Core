@@ -19,6 +19,7 @@ struct WebTaskDto {
     std::vector<InvItemDto> items;
     std::string algorithm; // empty = not specified
     std::string profile;   // empty = not specified
+    InvOptionsDto options; // optional two preference flags / max step cost
 
     // ── Direct-mode source (extended) ──
     std::vector<InvEnchDto> source; // [{id,level}] — the item's current enchants
@@ -45,6 +46,7 @@ struct WebTaskSchema {
         ds::field("items", &Type::items, ds::vector_codec<ds::object_codec<InvItemSchema>>{}),
         ds::field("algorithm", &Type::algorithm, ds::string_codec{}),
         ds::field("profile", &Type::profile, ds::string_codec{}),
+        ds::field("options", &Type::options, ds::object_codec<InvOptionsSchema>{}),
         ds::field("source", &Type::source, ds::vector_codec<ds::object_codec<InvEnchSchema>>{}),
         ds::field("max_solutions", &Type::max_solutions, ds::int_codec{}),
         ds::field(

@@ -15,6 +15,9 @@ struct InventoryInput {
     std::vector<int32_t> priorities; // parallel to items; absent → 99
     std::string algorithm;           // empty = not specified
     std::string profile;             // empty = not specified
+    bool min_penalty_first = true;   // default: penalty dimension on
+    bool cap_first = true;           // default: cap dimension on
+    int32_t max_step_cost = -1;      // -1 = not specified
 };
 
 struct InventoryParser {
@@ -27,7 +30,8 @@ struct InventoryParser {
     ///                  "enchants": [ { "id": "...", "level": N }, ... ],
     ///                  "prior_penalty": N, "durability": N, "priority": N },
     ///                ... ],
-    ///     "algorithm": "dp_merge", "profile": "..." }
+    ///     "algorithm": "bb_dp", "profile": "...",
+    ///     "options": { "minPenaltyFirst": bool, "capFirst": bool, "max_step_cost": N } }
     ///
     /// Structural parse is schema-driven (ds::, see InventorySchema.h);
     /// enchantment/equipment ids and level/durability bounds are validated

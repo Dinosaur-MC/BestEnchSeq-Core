@@ -2,7 +2,9 @@
 #include "common/utils/thread/ThreadPool.h"
 #include "domain/algorithm/ExecutionContext.h"
 #include "domain/algorithm/components/SearchUtils.h"
+#include "domain/algorithm/components/WeightClassDp.h"
 #include "domain/algorithm/resolvers/IResolver.h"
+#include "domain/algorithm/resolvers/InventoryPoolResolver.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -16,6 +18,10 @@ namespace algorithm {
 
 using namespace algorithm;
 
+std::unique_ptr<IResolver> BBDpAlgorithm::get_resolver() const noexcept {
+    return std::make_unique<InventoryPoolResolver>();
+}
+
 // ─── Frontier::insert (Pareto domination + optional beam) ────────────────
 
 BBDpAlgorithm::ParetoEntry* BBDpAlgorithm::Frontier::insert(ParetoEntry entry, int32_t beam_width) {
@@ -27,7 +33,9 @@ BBDpAlgorithm::ParetoEntry* BBDpAlgorithm::Frontier::insert(ParetoEntry entry, i
     // Future merge cost depends only on (type, enchset, ppn), so the dominated
     // entry can never lead to a strictly better result.
     for (auto it = entries.begin(); it != entries.end();) {
-        if (it->item.type == item.type && it->item.enchs == item.enchs) {
+        // Durability is part of the item identity: equipment + equipment
+        // repairs (inventory mode) make it affect future cost.
+        if (it->item.type == item.type && it->item.dur == item.dur && it->item.enchs == item.enchs) {
             if (it->ppn <= entry.ppn && it->cost <= entry.cost) {
                 ++dropped;  // candidate eliminated by Pareto domination
                 return nullptr;  // entry is dominated
@@ -277,8 +285,8 @@ const BBDpAlgorithm::Frontier& BBDpAlgorithm::cache_put(uint64_t mask, std::uniq
         auto [slot, inserted] = _cache.emplace(mask, std::move(f));
         return *slot->second;
     }
-    _overflow.push_back(std::move(f));
-    return *_overflow.back();
+    _overflow.push_back(OverflowEntry{mask, std::move(f)});
+    return *_overflow.back().frontier;
 }
 
 // ─── solve: bottom-up layered partition DP with B&B + cap + Pareto ───────
@@ -414,7 +422,10 @@ const BBDpAlgorithm::Frontier& BBDpAlgorithm::solve(uint64_t mask,
     // barrier-parallel_for per layer (no nesting, no shared result mutex).
     for (size_t k = 2; k <= n; ++k) {
         auto& layer = masks_by_size[k];
-        const bool final_layer = (k == n) && final_level;
+        // A target-meeting result is a complete plan (may tighten the bound)
+        // only for the full set in direct mode; in inventory mode any subset
+        // is a valid plan, so every layer may tighten it.
+        const bool final_layer = (k == n || _inventory) && final_level;
         auto body = [&](size_t idx) {
             ctx.wait_if_paused();
             if (ctx.is_cancelled()) return;
@@ -450,7 +461,9 @@ const BBDpAlgorithm::Frontier& BBDpAlgorithm::solve(uint64_t mask,
             }
 
             // Post-layer prunes (same semantics as the old recursion).
-            const int32_t dyn_bound = _best_cost.load(std::memory_order_relaxed);
+            // A cost bound is not admissible when min_penalty_first is on: a
+            // lower-ppn plan may cost more than the cheapest plan found so far.
+            const int32_t dyn_bound = _min_penalty_first ? INT32_MAX : _best_cost.load(std::memory_order_relaxed);
             if (dyn_bound < INT32_MAX) {
                 result.entries.erase(
                     std::remove_if(result.entries.begin(), result.entries.end(),
@@ -515,6 +528,10 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
         besq::ThreadPool::set_concurrency(input.config.search.max_threads);
 
     ctx.report_progress(0, ProgressStatus::Starting);
+    _inventory = input.is_inventory();
+    const bool min_penalty_first = input.config.search.min_penalty_first;
+    const bool cap_first         = input.config.search.cap_first;
+    _min_penalty_first           = min_penalty_first;
 
     auto items = get_resolver()->resolve(input);
     normalize_base_equipment(items);
@@ -537,6 +554,34 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
         _diag.status = "CompleteNoSolution";
         ctx.set_exit_diagnostics(_diag);
         return;
+    }
+
+    // Weight-class fast path (components/WeightClassDp): exact for the usual
+    // direct-mode shape, with the same soft-cap semantics as Pass A / Pass B
+    // below (cheapest all-≤cap plan, else the unconstrained optimum).  It is
+    // exact, so beam_width / initial_bound (speed knobs for the search below)
+    // do not apply.  Ineligible inputs (and
+    // SearchConfig.extra["bb_dp.weight_class"]=off) fall through.
+    if (WeightClassDp::enabled(input.config.search, name())) {
+        WeightClassDp::Options opt;
+        opt.min_penalty_first = min_penalty_first;
+        opt.cap_first         = cap_first;
+        opt.max_step_cost     = cap_first ? input.config.search.max_step_cost : 0;
+        auto fast = WeightClassDp::solve(items, input.target, input.registry, _forge_engine, opt, ctx);
+        if (fast.status == WeightClassDp::Status::Cancelled) {
+            _diag.status = "Cancelled";
+            ctx.set_exit_diagnostics(_diag);
+            ctx.report_progress(100, ProgressStatus::Cancelled);
+            return;
+        }
+        if (fast.status == WeightClassDp::Status::Solved) {
+            fast.fill_diagnostics(_diag);
+            _diag.status = "Complete";
+            ctx.set_exit_diagnostics(_diag);
+            ctx.report_solution(std::move(fast.steps));
+            ctx.report_progress(100, ProgressStatus::Complete);
+            return;
+        }
     }
 
     const int32_t cap        = input.config.search.max_step_cost;
@@ -565,6 +610,13 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
                                         _forge_engine, *_ench_reg, _target,
                                         h_buf, h_dirty);
     }
+
+    // A cost bound is not a valid bound when min_penalty_first is on: a
+    // low-ppn plan can be more expensive than the cheapest plan.  Keep the
+    // construction for the anytime fallback/diagnostics, but do not prune the
+    // exact search by cost in that mode.
+    if (min_penalty_first)
+        bound = INT32_MAX;
 
     canonicalize(items);
     _base_items = items;
@@ -605,12 +657,57 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
         }
     };
 
-    auto find_best = [&](const Frontier& f) -> const ParetoEntry* {
+    // Direct mode: only the full set can meet the target.  Inventory mode: any
+    // solved subset whose result meets the target is a plan — scan them all in
+    // ascending mask order (deterministic tie-break); single items (empty
+    // history) are not plans.
+    auto find_best = [&](const Frontier& full) -> const ParetoEntry* {
         const ParetoEntry* best = nullptr;
-        for (const auto& e : f.entries)
-            if (meets_target(e.item, _target))
-                if (!best || e.cost < best->cost)
+        auto consider = [&](const Frontier& f) {
+            for (const auto& e : f.entries) {
+                if (e.step_tree.empty() || !meets_target(e.item, _target))
+                    continue;
+                if (!best)
                     best = &e;
+                else {
+                    const bool e_cap = !cap_first || cap <= 0 || e.max_step <= cap;
+                    const bool b_cap = !cap_first || cap <= 0 || best->max_step <= cap;
+                    bool better = false;
+                    if (e_cap != b_cap)
+                        better = e_cap;
+                    else if (min_penalty_first && e.item.ppn != best->item.ppn)
+                        better = e.item.ppn < best->item.ppn;
+                    else
+                        better = e.cost < best->cost;
+                    if (better)
+                        best = &e;
+                }
+            }
+        };
+        if (!_inventory) {
+            consider(full);
+        } else if (_using_flat && _flat_cache) {
+            for (size_t i = 0; i < _flat_capacity; ++i)
+                if (const Frontier* fp = _flat_cache[i].load(std::memory_order_relaxed))
+                    consider(*fp);
+        } else {
+            // Map path: merge cached and overflow frontiers and visit them in
+            // ascending mask order.  Overflow insertion order depends on which
+            // parallel worker finishes first, so scanning it in place would
+            // make equal-cost tie-breaks run-to-run nondeterministic.
+            std::vector<std::pair<uint64_t, const Frontier*>> solved;
+            solved.reserve(_cache.size() + _overflow.size());
+            for (const auto& kv : _cache)
+                solved.emplace_back(kv.first, kv.second.get());
+            for (const auto& e : _overflow)
+                solved.emplace_back(e.mask, e.frontier.get());
+            std::sort(solved.begin(), solved.end(),
+                      [](const auto& a, const auto& b) { return a.first < b.first; });
+            for (const auto& [mask, f] : solved) {
+                (void)mask;
+                consider(*f);
+            }
+        }
         return best;
     };
 
@@ -623,7 +720,7 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
     const ParetoEntry* best = nullptr;
     _diag.dp_pass_b_ran = false;
 
-    if (cap > 0) {
+    if (cap_first && cap > 0) {
         // Seed the B&B bound only if the hamming construction is itself fully
         // ≤cap (an infeasible construction's cost is not an achievable bound
         // inside the constrained space).  Otherwise start unbound — the cap
@@ -659,7 +756,7 @@ void BBDpAlgorithm::execute(const AlgorithmInput &input, ExecutionContext &ctx) 
         _overflow.clear();
         _prepare_cache(items.size());
         _best_cost.store(bound, std::memory_order_relaxed);
-        _diag.dp_pass_b_ran = true;
+        _diag.dp_pass_b_ran = cap_first && cap > 0;
         const Frontier& frontier = solve(full_mask, 0, beam_width,
                                          /*parallelize=*/true, /*final_level=*/true, ctx);
         fill_cache_diag();  // Tier-0 state-space metrics from Pass B's cache

@@ -75,6 +75,24 @@ struct InvTargetSchema {
     };
 };
 
+/// Solver options: two independent booleans + the cap value.
+/// { "minPenaltyFirst": bool, "capFirst": bool, "max_step_cost": N }
+/// Missing booleans keep the SearchConfig defaults (both true); -1 max_step_cost
+/// means "not specified".
+struct InvOptionsDto {
+    bool min_penalty_first = true;
+    bool cap_first = true;
+    int32_t max_step_cost = -1;
+};
+struct InvOptionsSchema {
+    using Type = InvOptionsDto;
+    static constexpr auto fields = std::tuple{
+        ds::field("minPenaltyFirst", &Type::min_penalty_first, ds::bool_codec{}),
+        ds::field("capFirst", &Type::cap_first, ds::bool_codec{}),
+        ds::field("max_step_cost", &Type::max_step_cost, ds::int_codec{}),
+    };
+};
+
 /// Top-level task: { "target", "items", "algorithm", "profile" }.
 /// `target` is required for a full task; `algorithm`/`profile` are optional.
 struct InvTaskDto {
@@ -82,6 +100,7 @@ struct InvTaskDto {
     std::vector<InvItemDto> items;
     std::string algorithm; // empty = not specified
     std::string profile;   // empty = not specified
+    InvOptionsDto options;
 };
 struct InvTaskSchema {
     using Type = InvTaskDto;
@@ -90,6 +109,7 @@ struct InvTaskSchema {
         ds::field("items", &Type::items, ds::vector_codec<ds::object_codec<InvItemSchema>>{}),
         ds::field("algorithm", &Type::algorithm, ds::string_codec{}),
         ds::field("profile", &Type::profile, ds::string_codec{}),
+        ds::field("options", &Type::options, ds::object_codec<InvOptionsSchema>{}),
     };
 };
 

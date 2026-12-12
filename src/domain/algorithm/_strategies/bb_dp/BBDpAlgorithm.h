@@ -41,8 +41,11 @@ namespace algorithm {
 ///      (B=1 ≈ greedy DP, B=0 = exact).
 ///
 /// Worst-case complexity is exponential (Catalan partitions), but bound +
-/// cap + Pareto pruning collapse the space dramatically for N ≤ 24.  Direct
-/// mode only (inventory mode is future work).
+/// cap + Pareto pruning collapse the space dramatically for N ≤ 24.
+///
+/// Inventory mode: exact over the resolver-kept items; the plan may leave kept
+/// items unused (the cheapest target-meeting subset wins), and every layer may
+/// tighten the bound since any such subset is a complete plan.
 class BBDpAlgorithm : public IAlgorithm {
 public:
     explicit BBDpAlgorithm(ForgeConfig cfg = {}) noexcept
@@ -56,8 +59,11 @@ public:
         return std::make_unique<ForgeEngine>(_forge_engine);
     }
     AlgorithmMode supported_mode() const noexcept override {
-        return AlgorithmMode::direct;
+        return AlgorithmMode::direct | AlgorithmMode::inventory;
     }
+    /// Inventory mode searches a wider candidate pool (InventoryPoolResolver);
+    /// direct mode is unchanged (DefaultResolver).
+    std::unique_ptr<IResolver> get_resolver() const noexcept override;
 
 private:
     struct ParetoEntry {
@@ -88,9 +94,19 @@ private:
         bool empty() const { return entries.empty(); }
     };
 
+    /// Overflow arena for the map fallback.  The mask is retained so inventory
+    /// selection can scan every solved subset in ascending mask order rather
+    /// than in parallel-completion order.
+    struct OverflowEntry {
+        uint64_t mask{0};
+        std::unique_ptr<Frontier> frontier;
+    };
+
     ForgeEngine _forge_engine;
     const EnchReg *_ench_reg{nullptr};
     Item _target;  // full solve target (type + enchantments)
+    bool _inventory{false};  // inventory mode: any target-meeting subset is a plan
+    bool _min_penalty_first{false}; // ppn-first: a cost bound is not admissible
 
     // Base items in canonical order — every recursive subproblem is a subset
     // of this array, identified by a bitmask (see `_cache` key).
@@ -115,7 +131,7 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<Frontier>> _cache;  // fallback (n > 20)
     /// Stable-address arena for frontiers when _cache hits MAX_CACHE_ENTRIES.
     /// Entries are never freed during a solve (lifetime = the pass).
-    std::vector<std::unique_ptr<Frontier>> _overflow;
+    std::vector<OverflowEntry> _overflow;
     mutable std::shared_mutex _cache_mutex;
 
     // Steps of the deterministic hamming-style construction (filled by

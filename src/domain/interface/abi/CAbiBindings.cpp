@@ -479,9 +479,10 @@ int besq_add_category(BesqContext* ctx, const char* name) {
 ///     "enchantments": [ {"id":"sharpness","level":5}, ... ]
 ///   },
 ///   "source": [ {"id":"sharpness","level":3}, ... ],
-///   "algorithm": "dp_merge",       // optional, default "dp_merge" / "hamming" (inventory)
+///   "algorithm": "bb_dp",          // optional, default "bb_dp"
 ///   "platform": "java",
 ///   "max_solutions": 1,
+///   "options": { "minPenaltyFirst": true, "capFirst": true, "max_step_cost": 39 },
 ///   "mode": "direct",              // or "inventory" (parses "items" array)
 ///   "items": [ {"type":"book", "enchants":[{"id":"sharpness","level":3}],
 ///               "prior_penalty":0, "priority":1}, ... ]  // only for mode="inventory"
@@ -553,17 +554,15 @@ char* besq_solve(BesqContext* ctx, const char* json_input) {
             request.payload = DirectPayload{source_enchants};
         }
         // ── Algorithm ─────────────────────────────────────────────────────
-        // Canonical default mirrors the CLI: direct → "dp_merge",
-        // inventory → "hamming" (an inventory-capable strategy).  An omitted
+        // Canonical default mirrors the CLI: "bb_dp" for every mode (exact
+        // over a candidate pool).  An omitted
         // or empty "algorithm" field must never resolve to an unregistered
         // strategy.
-        request.algorithm = (request.mode == AlgorithmMode::inventory)
-            ? "hamming" : "dp_merge";
+        request.algorithm = "bb_dp";
         if (auto it = root.find("algorithm"); it != root.end())
             request.algorithm = it->second.as<std::string>();
         if (request.algorithm.empty())
-            request.algorithm = (request.mode == AlgorithmMode::inventory)
-                ? "hamming" : "dp_merge";
+            request.algorithm = "bb_dp";
 
         // ── Platform ──────────────────────────────────────────────────────
         std::string plat;
@@ -584,6 +583,23 @@ char* besq_solve(BesqContext* ctx, const char* json_input) {
         }
         if (max_sol > 0)
             request.search_config.max_solutions = max_sol;
+
+        // ── Solver options (two independent dimensions + per-step cap) ─────
+        if (auto oi = root.find("options"); oi != root.end()) {
+            auto opts = oi->second.as<Json::Object>();
+            if (auto it = opts.find("minPenaltyFirst"); it != opts.end()) {
+                request.search_config.min_penalty_first = it->second.as<bool>();
+            }
+            if (auto it = opts.find("capFirst"); it != opts.end()) {
+                request.search_config.cap_first = it->second.as<bool>();
+            }
+            if (auto it = opts.find("max_step_cost"); it != opts.end()) {
+                const auto v = it->second.as<int32_t>();
+                if (v < 0)
+                    throw std::runtime_error(tr_fmt("cli.err.invalid_value", v));
+                request.search_config.max_step_cost = v;
+            }
+        }
 
         // ── Solve ─────────────────────────────────────────────────────────
         auto result = c->impl.solve(request);

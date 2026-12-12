@@ -139,8 +139,10 @@ int besq_add_category(BesqContext* ctx, const char* name);
 ///   {
 ///     "target": {"equipment":"...", "enchantments":[...]},
 ///     "source": [{"id":"...","level":N}, ...],
-///     "algorithm": "...",       // optional, default "dp_merge" (direct) / "hamming" (inventory)
+///     "algorithm": "...",       // optional, default "bb_dp" (all modes)
 ///     "platform": "java|bedrock", // optional, default "java"
+///     "options": {"minPenaltyFirst": true, "capFirst": true,
+///                 "max_step_cost": 39}, // optional; see solve-objectives.md
 ///     "max_solutions": N,        // optional
 ///     "mode": "direct|inventory"  // optional, default "direct"
 ///   }

@@ -233,6 +233,9 @@ TEST_CASE("test_search_config_roundtrip") {
     original.memory_mb = 512;
     original.initial_bound = 1234;
     original.max_search_time = std::chrono::milliseconds(5000);
+    original.max_step_cost = 27;
+    original.min_penalty_first = false;
+    original.cap_first = true;
     original.extra = {{"bb_dp.chunk_bits", "12"}, {"idastar.threshold", "1.5"}};
 
     ByteStreamWriter w;
@@ -248,6 +251,8 @@ TEST_CASE("test_search_config_roundtrip") {
     expect_eq(result.memory_mb, 512, "memory_mb");
     expect_eq(result.initial_bound, 1234, "initial_bound");
     expect_eq(result.max_search_time.count(), 5000LL, "max_search_time");
+    expect_eq(result.max_step_cost, 27, "max_step_cost");
+    expect(!result.min_penalty_first && result.cap_first, "two preference flags should roundtrip");
     expect(result.extra == original.extra, "extra map should roundtrip");
     expect_eq(result.extra.at("bb_dp.chunk_bits"), std::string("12"), "extra value");
     // Empty extra also roundtrips (backward-compatible tail)
